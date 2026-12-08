@@ -7,6 +7,15 @@
 //! blocker that scale with the note, so the model is scale-invariant; the
 //! jet delay is a fraction of the period, and the pitch pull caused by the
 //! jet path (a function of that fraction only) is compensated.
+//!
+//! Output: the jet-drive loop with a jet delay of ~half a period settles into
+//! a half-wave-symmetric (odd-harmonic, closed-pipe-like) bore wave. A real
+//! flute's jet is offset from the labium, so the flow it injects is strongly
+//! asymmetric and an open-open flute radiates all harmonics (h2 within a few
+//! dB of h1). The output is therefore the radiated jet flow
+//! `tanh(JET_GAIN * deflection + JET_OFFSET)` (deflection = jet-delay output
+//! minus the breath bias), which is locked to the loop's oscillation but has
+//! a duty cycle away from 1/2: h2 is ~7 dB, h3 ~12 dB below h1.
 use super::{
     clamp_freq, first_order_phase_delay, guard, one_pole_phase_delay, param, period_capacity, sane,
     DcBlock, FracDelay, Noise, Ports, TAU,
@@ -18,6 +27,11 @@ const LOSS_HARMONICS: f32 = 6.0;
 const JET_REFLECTION: f32 = 0.5;
 const END_REFLECTION: f32 = 0.5;
 const SEED_NOISE: f32 = 1e-3;
+/// Radiated jet flow: gain on the jet deflection and offset from the labium.
+const JET_GAIN: f32 = 4.0;
+const JET_OFFSET: f32 = 3.0;
+/// Output level comparable to the earlier bore-pressure output.
+const OUT_GAIN: f32 = 0.8;
 
 /// Jet ratio (jet delay / period) for `jet` in 0..1.
 #[inline]
@@ -111,7 +125,9 @@ impl<const N: usize> Node<N> for Flute {
             let jt = (x * (x * x - 1.0)).clamp(-1.0, 1.0);
             self.bore.write(guard(jt + END_REFLECTION * t, 8.0));
 
-            let out = 0.5 * self.out_dc.tick(bore_out);
+            // radiated flow of the offset jet (see the module docs)
+            let flow = (JET_GAIN * (x - p) + JET_OFFSET).tanh() - JET_OFFSET.tanh();
+            let out = OUT_GAIN * self.out_dc.tick(flow);
             for ch in output.iter_mut() {
                 ch[i] = super::limit(out);
             }

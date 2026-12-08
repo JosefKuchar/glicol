@@ -101,16 +101,50 @@ impl HelmholtzCore {
 struct Body {
     modes: [Biquad; 7],
     gains: [f32; 7],
+    scale: f32,
+}
+
+impl Body {
+    fn new() -> Self {
+        Self {
+            modes: [Biquad::default(); 7],
+            gains: [0.0; 7],
+            scale: f32::NAN,
+        }
+    }
+    /// Retune the modes for a body scale (> 0); filter states are kept, so a
+    /// modulated scale glides without clicks.
+    fn retune(&mut self, scale: f32, sr: usize) {
+        if scale == self.scale {
+            return;
+        }
+        self.scale = scale;
+        for (k, &(f, q, g)) in BODY_MODES.iter().enumerate() {
+            let f = f / scale;
+            if f < sr as f32 * 0.45 {
+                let fresh = Biquad::bandpass(f, q, sr);
+                self.modes[k].b0 = fresh.b0;
+                self.modes[k].b1 = fresh.b1;
+                self.modes[k].b2 = fresh.b2;
+                self.modes[k].a1 = fresh.a1;
+                self.modes[k].a2 = fresh.a2;
+                self.gains[k] = g;
+            } else {
+                self.gains[k] = 0.0;
+            }
+        }
+    }
 }
 
 /// Bowed string. Input: bow velocity 0..1. Params: frequency (Hz), bow force
 /// 0..1, bow position 0.05..0.5 (fraction of the string from the bridge), body
-/// scale (constant; 0 disables the built-in body).
+/// scale 0..5 (0 disables the built-in body; a signal is evaluated per sample and
+/// retunes the body modes whenever it changes, values <= 0 bypass the body).
 pub struct Bow {
     sr: usize,
-    ports: Ports<3>,
+    ports: Ports<4>,
     core: HelmholtzCore,
-    body: Option<Body>,
+    body: Body,
     dc: DcBlock,
     noise: Noise,
 }
@@ -118,29 +152,26 @@ pub struct Bow {
 impl Bow {
     pub fn new(freq: f32, force: f32, pos: f32, body: f32, sr: usize, seed: u32) -> Self {
         let sr = sr.max(1);
-        let body = (body.is_finite() && body > 0.0).then(|| {
-            let mut modes = [Biquad::default(); 7];
-            let mut gains = [0.0; 7];
-            for (k, &(f, q, g)) in BODY_MODES.iter().enumerate() {
-                let f = f / body;
-                if f < sr as f32 * 0.45 {
-                    modes[k] = Biquad::bandpass(f, q, sr);
-                    gains[k] = g;
-                }
-            }
-            Body { modes, gains }
-        });
+        let mut b = Body::new();
+        if body.is_finite() && body > 0.0 {
+            b.retune(body, sr);
+        }
         Self {
             sr,
-            ports: Ports::new([freq, force, pos]),
+            ports: Ports::new([freq, force, pos, if body.is_finite() { body } else { 0.0 }]),
             core: HelmholtzCore::new(sr),
-            body,
+            body: b,
             dc: DcBlock::new(sr),
             noise: Noise::new(seed),
         }
     }
+    /// Signal slots for frequency, force, position and (optionally) body scale.
     pub fn controls(mut self, slots: [Option<usize>; 3]) -> Self {
-        self.ports.slots = slots;
+        self.ports.slots[..3].copy_from_slice(&slots);
+        self
+    }
+    pub fn body_control(mut self, slot: Option<usize>) -> Self {
+        self.ports.slots[3] = slot;
         self
     }
 }
@@ -159,7 +190,10 @@ impl<const N: usize> Node<N> for Bow {
                 .tick(v, f, beta, HelmholtzCore::slope(force, beta));
 
             let mut out = bridge;
-            if let Some(body) = &mut self.body {
+            let scale = sane(param(&self.ports, &bufs, 3, i), 0.0, 5.0, 0.0);
+            if scale > 0.0 {
+                let body = &mut self.body;
+                body.retune(scale.max(0.05), self.sr);
                 let mut acc = BODY_DIRECT * out;
                 for (m, g) in body.modes.iter_mut().zip(body.gains) {
                     if g != 0.0 {

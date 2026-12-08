@@ -551,24 +551,19 @@ fn make_waveguide<const N: usize>(
     let mut p = |k: usize, default: f32| waveguide_param(wg, k, default, &mut refs);
     let node = match wg.kind {
         K::Bow => {
-            let body = match wg.params.get(3) {
-                Some(nodes::NumberOrRef::Number(v)) => *v,
-                Some(nodes::NumberOrRef::Ref(_)) => {
-                    return Err(EngineError::InvalidParameter(
-                        "bow body scale must be a number".into(),
-                    ))
-                }
-                None => 1.0,
-            };
             let ((f, fs), (force, force_s), (pos, pos_s)) = (p(0, 0.), p(1, 0.), p(2, 0.));
+            let (body, body_s) = p(3, 1.0);
             Bow::new(f, force, pos, body, sr, seed)
                 .controls([fs, force_s, pos_s])
+                .body_control(body_s)
                 .to_boxed_nodedata(1)
         }
         K::Reed => {
-            let ((f, fs), (stiff, ss), (noise, ns)) = (p(0, 0.), p(1, 0.), p(2, 0.1));
+            let ((f, fs), (stiff, ss), (noise, ns), (asym, as_)) =
+                (p(0, 0.), p(1, 0.), p(2, 0.1), p(3, 0.));
             Reed::new(f, stiff, noise, sr, seed)
-                .controls([fs, ss, ns])
+                .asym(asym)
+                .controls([fs, ss, ns, as_])
                 .to_boxed_nodedata(1)
         }
         K::Sax => {
@@ -611,7 +606,11 @@ fn validate_waveguide(
         ),
         K::Reed => (
             "reed",
-            &[(0., 1., "reed stiffness"), (0., 1., "reed noise")],
+            &[
+                (0., 1., "reed stiffness"),
+                (0., 1., "reed noise"),
+                (0., 1., "reed asymmetry"),
+            ],
         ),
         K::Sax => (
             "sax",

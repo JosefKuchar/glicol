@@ -219,8 +219,7 @@ Five self-oscillating nodes (`rs/synth/src/node/waveguide/`) run their whole
 feedback loop per sample inside the node, so they do not depend on graph block
 latency. The **chain input is the excitation** (bow velocity, breath or mouth
 pressure, nominally 0..1, clamped); the first parameter is frequency in Hz; all
-parameters except `bow`'s body scale accept numbers or `~signal` references
-evaluated per sample (vibrato, portamento, timbre sweeps). Input 0 lets the
+parameters accept numbers or `~signal` references evaluated per sample (vibrato, portamento, timbre sweeps). Input 0 lets the
 model decay to silence. Output peaks are roughly 0.2..1; a soft limiter above
 1.5 bounds pathological settings.
 
@@ -232,8 +231,8 @@ out: ~breath >> reed ~vib 0.5 0.1 >> mul ~velocity
 
 | node | syntax | input speaks for | params (validated range, default) |
 | --- | --- | --- | --- |
-| bowed string | `bow freq force pos [body]` | 0.3..1 bow velocity | force 0..1; pos 0.05..0.5 (fraction of string from bridge); body 0..5 (number only, default 1; 0 = raw bridge signal) |
-| clarinet | `reed freq stiff [noise]` | ~0.7..1 breath | stiff 0..1; noise 0..1 (default 0.1) |
+| bowed string | `bow freq force pos [body]` | 0.3..1 bow velocity | force 0..1; pos 0.05..0.5 (fraction of string from bridge); body 0..5 (default 1; 0 = raw bridge signal; a signal retunes the body modes when it changes, ≤0 bypasses) |
+| clarinet | `reed freq stiff [noise] [asym]` | ~0.7..1 breath | stiff 0..1; noise 0..1 (default 0.1); asym 0..1 (default 0) |
 | sax/oboe | `sax freq stiff [aperture] [noise]` | ~0.4..1 breath | stiff 0..1; aperture 0.08..0.4 (default 0.12); noise 0..1 (default 0.1) |
 | flute | `flute freq jet [noise]` | ~0.7..1 breath | jet 0..1; noise 0..1 (default 0.15) |
 | brass | `brass freq lip` | ~0.3..1 mouth pressure | lip 0..1 |
@@ -253,7 +252,15 @@ Models and what the parameters do:
   darker (sul tasto). `body` is a fixed bank of 7 band-pass body modes (A0
   275 Hz, B1 460/540 Hz, bridge hill 2.5 kHz, ...) divided by the scale:
   1 violin, 1.15 viola, 2.3 cello, 4 contrabass. Use 0 and external filters
-  for custom bodies. Envelope: attack 0.05..0.1 s, sustain 0.8..1.
+  for custom bodies (or modulate the scale). Envelope: attack 0.05..0.1 s,
+  sustain 0.8..1. Regime map of the raw string (`body 0`, 16 kHz; the body
+  filters the output only, so every body behaves the same): `pos` 0.20±0.01
+  (a 1/5 node) falls into an octave-up multiple-slip regime at every force
+  for notes up to about MIDI 55, and at force ≤ 0.1 up to MIDI 67; `pos`
+  0.06..0.1 needs force ≥ 0.3 (≥ 0.5 at 0.06) up to MIDI 67; force ≤ 0.1 is
+  unreliable at most positions below MIDI 60; around MIDI 79 `pos`
+  0.12..0.15 with force ≤ 0.2 jumps up. Safe region: `pos` 0.11..0.18 or
+  0.22..0.5 with force ≥ 0.2. `--ignored bow_regime_map` prints the map.
 - **`reed`**: STK clarinet (cylindrical bore, reed table). Breath is
   normalised to the reed-closing pressure, so the playable input range does
   not depend on `stiff`; `stiff` moves the reed-table offset (0 = soft/darker,
@@ -263,6 +270,12 @@ Models and what the parameters do:
   speak; at 1.0 it is at the closing edge. Envelope: attack 0.03..0.08 s,
   sustain 0.8..0.95; scale velocity into the *output* or into a narrow input
   range (e.g. `~velocity >> mul 0.2 >> add 0.75`), not down to 0.
+  `asym` (reed closing against the lay) crossfades the output toward
+  `tanh(3 p + 2·asym)` of the normalised bore pressure: the shifted threshold
+  moves the zero crossings of the square-like wave off half a period and adds
+  even harmonics without changing the oscillation or pitch (clarion register
+  h2 ≈ −16 dB at 0.5, ≈ −6 dB at 1; default 0 is the symmetric STK clarinet,
+  h2 ≈ −45 dB).
 - **`sax`**: a conical reed bore oscillates in the acoustic analogue of
   Helmholtz motion, so `sax` runs the bowed-string core and outputs the
   bow-point velocity: a rectangular pressure pulse whose duty cycle is
@@ -272,7 +285,12 @@ Models and what the parameters do:
   near 0.5). `stiff` maps to friction force 0.3..1.
 - **`flute`**: jet-drive flute (jet delay, cubic jet table, bore loop with
   end and jet reflections). The bore is open-open (non-inverting) with loss at
-  6 harmonics, so tone is nearly sinusoidal (h2 ~ -35 dB) plus breath noise.
+  6 harmonics. A jet delay of about half a period makes the loop settle into a
+  half-wave-symmetric (closed-pipe-like, odd-harmonic) wave, so the output is
+  the radiated flow of a jet offset from the labium,
+  `tanh(4·deflection + 3)`: locked to the loop but with an off-centre duty
+  cycle, giving all harmonics (h2 ≈ −7..−8 dB, h3 ≈ −12 dB, h4 ≈ −14 dB at
+  MIDI 60..84) plus breath noise; the fundamental stays strongest.
   `jet` sets the jet-delay ratio 0.46..0.54 of the period (its pitch pull is
   compensated). Input maps to jet pressure 0..1.35: below ~0.7 it does not
   speak, and with more pressure than that it overblows to higher modes;
@@ -282,7 +300,11 @@ Models and what the parameters do:
   harmonic bore with loss at 8 harmonics. The lip pitch pull is compensated.
   Higher `lip` is a little brighter and less stable. Input = mouth pressure,
   amplitude roughly proportional. Envelope attack 0.02..0.06 s, sustain
-  0.6..1. Mutes/bells: external filters.
+  0.6..1. Mutes/bells: external filters. Like every waveguide node it ends
+  in a 15 Hz DC blocker: the steady-state mean is below 1 % of the RMS for
+  all five models (`outputs_have_no_dc`). A DC offset seen downstream comes
+  from the patch (e.g. `drive \tube` without its blocker, an asymmetric
+  waveshaper or an envelope added rather than multiplied), not the node.
 
 Suggested settings (MIDI ranges where tuning/onset were checked):
 

@@ -22,13 +22,14 @@ use hashbrown::HashMap;
 const SEED_NOISE: f32 = 1e-3;
 const REED_SLOPE: f32 = 0.3;
 const BELL_HZ: f32 = 2000.0;
+const ASYM_GAIN: f32 = 3.0;
 
 /// Clarinet-like single reed on a cylindrical bore.
 /// Input: breath pressure 0..1 (speaks from ~0.65). Params: frequency (Hz),
-/// reed stiffness 0..1, breath-noise amount 0..1.
+/// reed stiffness 0..1, breath-noise amount 0..1, reed asymmetry 0..1.
 pub struct Reed {
     sr: usize,
-    ports: Ports<3>,
+    ports: Ports<4>,
     bore: FracDelay,
     bell_p: f32,
     bell_y1: f32,
@@ -36,6 +37,8 @@ pub struct Reed {
     dc: DcBlock,
     cached_f: f32,
     delay: f32,
+    /// (asym, offset, tanh(offset), level compensation)
+    asym_cached: (f32, f32, f32, f32),
 }
 
 impl Reed {
@@ -43,7 +46,7 @@ impl Reed {
         let sr = sr.max(1);
         Self {
             sr,
-            ports: Ports::new([freq, stiff, noise]),
+            ports: Ports::new([freq, stiff, noise, 0.0]),
             bore: FracDelay::new(period_capacity(sr, 0.5)),
             bell_p: 0.0,
             bell_y1: 0.0,
@@ -51,9 +54,21 @@ impl Reed {
             dc: DcBlock::new(sr),
             cached_f: -1.0,
             delay: 1.0,
+            asym_cached: (-1.0, 0.0, 0.0, 1.0),
         }
     }
-    pub fn controls(mut self, slots: [Option<usize>; 3]) -> Self {
+    /// Reed asymmetry 0..1 (default 0, the symmetric STK behaviour). A real reed
+    /// closes against the lay asymmetrically, so the mouthpiece flow pulse is not
+    /// half-wave symmetric. The radiated output is crossfaded toward
+    /// `tanh(3 p + 2 asym)` of the normalised bore pressure p: the offset threshold
+    /// moves the zero crossings of the square-like wave away from half a period,
+    /// adding even harmonics (h2 about -16 dB at 0.5 and -6 dB at 1 in the clarion
+    /// register) without changing the oscillation or the pitch.
+    pub fn asym(mut self, asym: f32) -> Self {
+        self.ports.values[3] = asym;
+        self
+    }
+    pub fn controls(mut self, slots: [Option<usize>; 4]) -> Self {
         self.ports.slots = slots;
         self
     }
@@ -87,7 +102,20 @@ impl<const N: usize> Node<N> for Reed {
             let r = (offset - REED_SLOPE * pd).clamp(-1.0, 1.0);
             self.bore.write(guard(p + pd * r, 8.0));
 
-            let out = 0.9 / closing * self.dc.tick(y);
+            let asym = sane(param(&self.ports, &bufs, 3, i), 0.0, 1.0, 0.0);
+            let out = if asym == 0.0 {
+                0.9 / closing * self.dc.tick(y)
+            } else {
+                if asym != self.asym_cached.0 {
+                    // offset 0..2, level compensation fitted for ~constant RMS
+                    let y0 = 2.0 * asym;
+                    self.asym_cached = (asym, y0, y0.tanh(), 0.35 * (0.71 * y0).exp());
+                }
+                let (_, y0, t0, k) = self.asym_cached;
+                let n = y / closing;
+                let shaped = (ASYM_GAIN * n + y0).tanh() - t0;
+                0.9 * self.dc.tick((1.0 - asym) * n + asym * k * shaped)
+            };
             for ch in output.iter_mut() {
                 ch[i] = super::limit(out);
             }
