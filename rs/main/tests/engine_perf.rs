@@ -149,37 +149,34 @@ fn patch_throughput() {
 }
 
 /// Decaying tails must not become slower than the attack (denormal regression).
-/// Compares the cost of a tail-heavy render (1 ms note, 3 s release) with a gated render.
+/// Before FTZ/DAZ and the envx sustain snap, a held `envx .. 0 ..` (sustain 0) cost
+/// 15 -> 57 ns/sample once its level went subnormal, and legacy `plate` 286 -> 438.
 #[test]
 fn decaying_tails_stay_fast() {
-    let sr = 16000;
-    // svf/string/modes/envx/onepole/room tails all decay for seconds
-    let patch = r"~ex: ~gate >> trig >> mul ~velocity
-~e: ~gate >> envx 0.001 0.05 0 0.05
-~s: ~ex >> string ~pitch 0.3 0.5 >> svf \lp 2000 0.7
-~m: ~ex >> modes \bar ~pitch 0.2 >> onepole 0.5
-out: mix ~s ~m >> svf \hp 50 0.7 >> room 0.5 0.3 0.3 0.2 >> mul 0.5";
-    let r = OfflineRenderer::<64>::new(sr).unwrap();
-    let time = |dur: f64, release: f64| {
-        let ev = notes(8, dur);
-        let frames = ((8.0 * 0.25 + dur + release) * sr as f64) as usize;
+    use glicol::Engine;
+    let code = r"~g: sig 1 >> mul 1
+~a: ~g >> envx 0 0.01 0 0.01 >> envx 0 0.01 0 0.01 >> envx 0 0.02 0 0.01
+out: ~a >> mul 0.5";
+    let mut engine = Engine::<64>::new();
+    engine.try_set_sr(16000).unwrap();
+    engine.update_with_code(code).unwrap();
+    // best-of-blocks timing is robust against a busy machine
+    let mut block_cost = |blocks: usize| {
         let mut best = f64::MAX;
-        for _ in 0..3 {
+        for _ in 0..blocks {
             let t = Instant::now();
-            let out = r.render_notes(patch, &ev, frames, release).unwrap();
-            best = best.min(t.elapsed().as_secs_f64() / (dur + release));
-            assert!(out.iter().flatten().all(|x| x.is_finite()));
+            let out = engine.try_next_block(vec![]).unwrap();
+            assert!(out[0].iter().all(|x| x.is_finite()));
+            best = best.min(t.elapsed().as_secs_f64());
         }
         best
     };
-    // per second of voice: 60 s of mostly-decayed tail vs 1 s sustained+tail
-    let tail = time(0.001, 30.0);
-    let active = time(0.5, 0.5);
-    println!("tail {:.3e} s/s, active {:.3e} s/s", tail, active);
-    assert!(
-        tail < active * 1.6,
-        "denormal tails are slow: {tail:.3e} vs {active:.3e} s per voice-second"
-    );
+    block_cost(30); // warm up
+    let head = block_cost(40);
+    block_cost(16000 * 20 / 64); // everything decays for 20 s
+    let tail = block_cost(500);
+    println!("head {:.1} ns/sample, tail {:.1} ns/sample", head * 1e9 / 64.0, tail * 1e9 / 64.0);
+    assert!(tail < head * 1.5, "denormal tails are slow: {tail:.3e} vs {head:.3e} s/block");
 }
 
 #[test]
