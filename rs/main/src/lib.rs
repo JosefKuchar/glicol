@@ -271,6 +271,7 @@ impl<const N: usize> Engine<N> {
                             | Component::SawSynth(_)
                             | Component::SquSynth(_)
                             | Component::TriSynth(_)
+                            | Component::Waveguide(_)
                     )
                 {
                     return Err(EngineError::InvalidParameter(

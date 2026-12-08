@@ -52,6 +52,7 @@ where
 
 #[derive(PartialEq, Debug)]
 pub enum Component<'ast> {
+    Waveguide(Waveguide<'ast>),
     Pulse(Pulse<'ast>),
     Wavetable(Wavetable<'ast>),
     Gate(Gate),
@@ -102,6 +103,13 @@ pub enum Component<'ast> {
 impl<'ast> Component<'ast> {
     pub fn all_references<'a>(&'a self) -> Vec<&'ast str> {
         match self {
+            Self::Waveguide(Waveguide { params, .. }) => params
+                .iter()
+                .filter_map(|p| match p {
+                    NumberOrRef::Ref(r) => Some(*r),
+                    _ => None,
+                })
+                .collect(),
             Self::Pulse(Pulse { frequency, width }) => [frequency, width]
                 .into_iter()
                 .filter_map(|p| match p {
@@ -1195,5 +1203,30 @@ impl Node<'_> for Gate {
             onset: pairs.next_parsed(span)?,
             duration: pairs.next_parsed(span)?,
         })
+    }
+}
+
+/// Self-oscillating physical models; see `glicol_synth::waveguide`.
+#[derive(PartialEq, Eq, Debug, Clone, Copy)]
+pub enum WaveguideKind {
+    Bow,
+    Reed,
+    Sax,
+    Flute,
+    Brass,
+}
+#[derive(PartialEq, Debug)]
+pub struct Waveguide<'a> {
+    pub kind: WaveguideKind,
+    /// Frequency first, then node-specific parameters (optional ones may be absent).
+    pub params: Vec<NumberOrRef<&'a str>>,
+}
+impl<'a> Waveguide<'a> {
+    pub fn parse_kind(pair: Pair<'a, Rule>, kind: WaveguideKind) -> Result<Self, Box<Error<Rule>>> {
+        let params = pair
+            .into_inner()
+            .map(NumberOrRef::parse)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self { kind, params })
     }
 }
