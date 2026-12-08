@@ -56,34 +56,93 @@ impl Svf {
     }
 }
 
+impl Svf {
+    #[inline(always)]
+    fn coefs(&mut self, fc: f32, q: f32) {
+        if (fc, q) != self.cached {
+            let g = (PI * fc / self.sr).tan();
+            self.k = 1.0 / q;
+            self.a1 = 1.0 / (1.0 + g * (g + self.k));
+            self.a2 = g * self.a1;
+            self.a3 = g * self.a2;
+            self.cached = (fc, q);
+        }
+    }
+    /// One TPT step; returns (band, low).
+    #[inline(always)]
+    fn tick(&mut self, x: f32) -> (f32, f32) {
+        let v3 = x - self.ic2;
+        let v1 = self.a1 * self.ic1 + self.a2 * v3;
+        let v2 = self.ic2 + self.a2 * self.ic1 + self.a3 * v3;
+        self.ic1 = 2.0 * v1 - self.ic1;
+        self.ic2 = 2.0 * v2 - self.ic2;
+        (v1, v2)
+    }
+    #[inline(always)]
+    fn select(mode: SvfMode, k: f32, x: f32, v1: f32, v2: f32) -> f32 {
+        match mode {
+            SvfMode::Lowpass => v2,
+            SvfMode::Bandpass => k * v1,
+            SvfMode::Highpass => x - k * v1 - v2,
+            SvfMode::Notch => x - k * v1,
+        }
+    }
+}
+
+/// Run `$body` with `$mode` as a literal so the mode match is resolved outside the loop.
+macro_rules! svf_loop {
+    ($self:ident, $mode:ident, $body:expr) => {
+        match $self.mode {
+            SvfMode::Lowpass => {
+                let $mode = SvfMode::Lowpass;
+                $body
+            }
+            SvfMode::Bandpass => {
+                let $mode = SvfMode::Bandpass;
+                $body
+            }
+            SvfMode::Highpass => {
+                let $mode = SvfMode::Highpass;
+                $body
+            }
+            SvfMode::Notch => {
+                let $mode = SvfMode::Notch;
+                $body
+            }
+        }
+    };
+}
+
 impl<const N: usize> Node<N> for Svf {
     fn process(&mut self, inputs: &mut HashMap<usize, Input<N>>, out: &mut [Buffer<N>]) {
         let f = self.p.frame(inputs);
         let nyq = self.sr * 0.49;
-        for i in 0..N {
-            let fc = f.get(0, i, 1000.0).clamp(1.0, nyq);
-            let q = f.get(1, i, 0.707).clamp(0.05, 100.0);
-            if (fc, q) != self.cached {
-                let g = (PI * fc / self.sr).tan();
-                self.k = 1.0 / q;
-                self.a1 = 1.0 / (1.0 + g * (g + self.k));
-                self.a2 = g * self.a1;
-                self.a3 = g * self.a2;
-                self.cached = (fc, q);
-            }
-            let x = f.input(i);
-            let v3 = x - self.ic2;
-            let v1 = self.a1 * self.ic1 + self.a2 * v3;
-            let v2 = self.ic2 + self.a2 * self.ic1 + self.a3 * v3;
-            self.ic1 = flush(2.0 * v1 - self.ic1);
-            self.ic2 = flush(2.0 * v2 - self.ic2);
-            out[0][i] = match self.mode {
-                SvfMode::Lowpass => v2,
-                SvfMode::Bandpass => self.k * v1,
-                SvfMode::Highpass => x - self.k * v1 - v2,
-                SvfMode::Notch => x - self.k * v1,
-            };
+        let fc_at = |i: usize| f.get(0, i, 1000.0).clamp(1.0, nyq);
+        let q_at = |i: usize| f.get(1, i, 0.707).clamp(0.05, 100.0);
+        if f.block_const(0).is_some() && f.block_const(1).is_some() {
+            // constant controls (numbers, or e.g. ~pitch-derived per-note values)
+            self.coefs(fc_at(0), q_at(0));
+            let k = self.k;
+            svf_loop!(self, mode, {
+                for i in 0..N {
+                    let x = f.input(i);
+                    let (v1, v2) = self.tick(x);
+                    out[0][i] = Self::select(mode, k, x, v1, v2);
+                }
+            });
+        } else {
+            svf_loop!(self, mode, {
+                for i in 0..N {
+                    self.coefs(fc_at(i), q_at(i));
+                    let x = f.input(i);
+                    let (v1, v2) = self.tick(x);
+                    out[0][i] = Self::select(mode, self.k, x, v1, v2);
+                }
+            });
         }
+        // states are flushed once per block (off the per-sample critical path)
+        self.ic1 = flush(self.ic1);
+        self.ic2 = flush(self.ic2);
         spread(out);
     }
     fn send_msg(&mut self, msg: Message) {
@@ -118,35 +177,56 @@ impl Ladder {
     }
 }
 
+impl Ladder {
+    #[inline(always)]
+    fn coefs(&mut self, fc: f32) {
+        if fc != self.cached {
+            let g = (PI * fc / self.sr).tan();
+            self.big_g = g / (1.0 + g);
+            self.beta = 1.0 / (1.0 + g);
+            self.cached = fc;
+        }
+    }
+    #[inline(always)]
+    fn tick(&mut self, x: f32, k: f32, drive: f32) -> f32 {
+        let gg = self.big_g;
+        let [s1, s2, s3, s4] = self.s;
+        let sigma = self.beta * (gg * (gg * (gg * s1 + s2) + s3) + s4);
+        let g4 = gg * gg * gg * gg;
+        let u = tanh_fast((drive * x - k * sigma) / (1.0 + k * g4));
+        // four TPT one-pole stages
+        let mut x = u;
+        for s in self.s.iter_mut() {
+            let v = (x - *s) * gg;
+            let y = v + *s;
+            *s = y + v;
+            x = y;
+        }
+        x
+    }
+}
+
 impl<const N: usize> Node<N> for Ladder {
     fn process(&mut self, inputs: &mut HashMap<usize, Input<N>>, out: &mut [Buffer<N>]) {
         let f = self.p.frame(inputs);
         let nyq = self.sr * 0.45;
-        for i in 0..N {
-            let fc = f.get(0, i, 1000.0).clamp(5.0, nyq);
-            let k = 4.0 * f.get(1, i, 0.0).clamp(0.0, 1.5);
-            let drive = f.get(2, i, 1.0).clamp(0.0, 100.0);
-            if fc != self.cached {
-                let g = (PI * fc / self.sr).tan();
-                self.big_g = g / (1.0 + g);
-                self.beta = 1.0 / (1.0 + g);
-                self.cached = fc;
+        let fc_at = |i: usize| f.get(0, i, 1000.0).clamp(5.0, nyq);
+        let k_at = |i: usize| 4.0 * f.get(1, i, 0.0).clamp(0.0, 1.5);
+        let drive_at = |i: usize| f.get(2, i, 1.0).clamp(0.0, 100.0);
+        if f.block_const(0).is_some() && f.block_const(1).is_some() && f.block_const(2).is_some()
+        {
+            self.coefs(fc_at(0));
+            let (k, drive) = (k_at(0), drive_at(0));
+            for i in 0..N {
+                out[0][i] = self.tick(f.input(i), k, drive);
             }
-            let gg = self.big_g;
-            let [s1, s2, s3, s4] = self.s;
-            let sigma = self.beta * (gg * (gg * (gg * s1 + s2) + s3) + s4);
-            let g4 = gg * gg * gg * gg;
-            let u = tanh_fast((drive * f.input(i) - k * sigma) / (1.0 + k * g4));
-            // four TPT one-pole stages
-            let mut x = u;
-            for s in self.s.iter_mut() {
-                let v = (x - *s) * gg;
-                let y = v + *s;
-                *s = flush(y + v);
-                x = y;
+        } else {
+            for i in 0..N {
+                self.coefs(fc_at(i));
+                out[0][i] = self.tick(f.input(i), k_at(i), drive_at(i));
             }
-            out[0][i] = x;
         }
+        self.s = self.s.map(flush);
         spread(out);
     }
     fn send_msg(&mut self, msg: Message) {
@@ -254,10 +334,13 @@ impl<const N: usize> Node<N> for Formant {
             for (c, s) in self.coef.iter().zip(self.st.iter_mut()) {
                 let y = c[0] * x + c[1] * s[0] + c[2] * s[1];
                 s[1] = s[0];
-                s[0] = flush(y);
+                s[0] = y;
                 x = y;
             }
             out[0][i] = x * self.gain;
+        }
+        for s in self.st.iter_mut() {
+            *s = s.map(flush);
         }
         spread(out);
     }

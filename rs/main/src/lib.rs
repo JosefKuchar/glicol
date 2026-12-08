@@ -740,11 +740,11 @@ impl<const N: usize> Engine<N> {
                 self.render_error = Some(e.clone());
                 return Err(EngineError::ProcessingError(e));
             }
-            if node
-                .buffers
-                .iter()
-                .any(|b| b.iter().any(|x| !x.is_finite()))
-            {
+            // branch-free scan (vectorises): any non-finite sample in any channel
+            let bad = node.buffers.iter().fold(false, |acc, b| {
+                acc | b.iter().fold(false, |a, x| a | !x.is_finite())
+            });
+            if bad {
                 let e = "node produced nonfinite samples".to_owned();
                 self.render_error = Some(e.clone());
                 return Err(EngineError::ProcessingError(e));
@@ -765,6 +765,8 @@ impl<const N: usize> Engine<N> {
                 .copy_from_slice(buf[1]);
         }
 
+        // Flush denormals while rendering (decaying recursions otherwise slow down 3x+).
+        let _ftz = glicol_synth::DenormalGuard::new();
         self.context
             .processor
             .process(&mut self.context.graph, self.context.destination);

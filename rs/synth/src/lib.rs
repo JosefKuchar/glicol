@@ -45,6 +45,9 @@ pub use node::instrument;
 mod buffer;
 pub use buffer::Buffer;
 
+mod denormal;
+pub use denormal::DenormalGuard;
+
 #[cfg(feature = "node-sampling")]
 pub use node::sampling;
 
@@ -55,7 +58,7 @@ pub use node::dynamic;
 pub use node::{BoxedNode, BoxedNodeSend};
 
 #[cfg(feature = "node-sum")]
-pub use node::{Sum, Sum2};
+pub use node::{OrderedSum2, Sum, Sum2};
 
 #[cfg(feature = "node-pass")]
 pub use node::Pass;

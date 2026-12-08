@@ -105,6 +105,20 @@ impl<const K: usize> Frame<'_, K> {
             fallback
         }
     }
+    /// `Some(value)` when parameter `k` is a constant or a signal that holds the same
+    /// (bit-identical) value for the whole block, so per-sample work can be hoisted.
+    /// Non-finite signal values return `None` (the per-sample path applies fallbacks).
+    #[inline]
+    pub fn block_const(&self, k: usize) -> Option<f32> {
+        match self.refs[k] {
+            None => Some(self.values[k]),
+            Some(b) => {
+                let v = b[0];
+                let same = b.iter().fold(true, |a, x| a & (x.to_bits() == v.to_bits()));
+                (same && v.is_finite()).then_some(v)
+            }
+        }
+    }
     /// Main (chain) input at sample `i`; silence when absent or non-finite.
     #[inline(always)]
     pub fn input(&self, i: usize) -> f32 {

@@ -103,41 +103,66 @@ impl Envx {
     }
 }
 
+impl Envx {
+    #[inline(always)]
+    fn tick(&mut self, g: bool, s: f64) -> f32 {
+        if g && !self.gate {
+            self.stage = Stage::Attack;
+        } else if !g && self.gate {
+            self.stage = Stage::Release;
+        }
+        self.gate = g;
+        match self.stage {
+            Stage::Idle => self.level = 0.0,
+            Stage::Attack => {
+                self.level = ATTACK_TARGET + (self.level - ATTACK_TARGET) * self.ca;
+                if self.level >= 1.0 {
+                    self.level = 1.0;
+                    self.stage = Stage::Decay;
+                }
+            }
+            Stage::Decay => {
+                self.level = s + (self.level - s) * self.cd;
+                // settle exactly on the sustain level (-200 dB) instead of creeping
+                // toward it through subnormal numbers
+                if (self.level - s).abs() < 1e-10 {
+                    self.level = s;
+                }
+            }
+            Stage::Release => {
+                self.level *= self.cr;
+                if self.level < 1e-7 {
+                    self.level = 0.0;
+                    self.stage = Stage::Idle;
+                }
+            }
+        }
+        self.level as f32
+    }
+}
+
 impl<const N: usize> Node<N> for Envx {
     fn process(&mut self, inputs: &mut HashMap<usize, Input<N>>, out: &mut [Buffer<N>]) {
         let f = self.p.frame(inputs);
-        for i in 0..N {
-            let a = f.get(0, i, 0.0).clamp(0.0, 600.0);
-            let d = f.get(1, i, 0.0).clamp(0.0, 600.0);
-            let s = f.get(2, i, 0.0).clamp(0.0, 1.0) as f64;
-            let r = f.get(3, i, 0.0).clamp(0.0, 600.0);
-            self.update(a, d, r);
-            let g = f.input(i) > 0.0;
-            if g && !self.gate {
-                self.stage = Stage::Attack;
-            } else if !g && self.gate {
-                self.stage = Stage::Release;
+        let ctl = |k: usize, i: usize, hi: f32| f.get(k, i, 0.0).clamp(0.0, hi);
+        if let (Some(_), Some(_), Some(_), Some(_)) = (
+            f.block_const(0),
+            f.block_const(1),
+            f.block_const(2),
+            f.block_const(3),
+        ) {
+            // controls constant over the block: coefficients once, tight loop
+            let s = ctl(2, 0, 1.0) as f64;
+            self.update(ctl(0, 0, 600.0), ctl(1, 0, 600.0), ctl(3, 0, 600.0));
+            for i in 0..N {
+                out[0][i] = self.tick(f.input(i) > 0.0, s);
             }
-            self.gate = g;
-            match self.stage {
-                Stage::Idle => self.level = 0.0,
-                Stage::Attack => {
-                    self.level = ATTACK_TARGET + (self.level - ATTACK_TARGET) * self.ca;
-                    if self.level >= 1.0 {
-                        self.level = 1.0;
-                        self.stage = Stage::Decay;
-                    }
-                }
-                Stage::Decay => self.level = s + (self.level - s) * self.cd,
-                Stage::Release => {
-                    self.level *= self.cr;
-                    if self.level < 1e-7 {
-                        self.level = 0.0;
-                        self.stage = Stage::Idle;
-                    }
-                }
+        } else {
+            for i in 0..N {
+                let s = ctl(2, i, 1.0) as f64;
+                self.update(ctl(0, i, 600.0), ctl(1, i, 600.0), ctl(3, i, 600.0));
+                out[0][i] = self.tick(f.input(i) > 0.0, s);
             }
-            out[0][i] = self.level as f32;
         }
         spread(out);
     }

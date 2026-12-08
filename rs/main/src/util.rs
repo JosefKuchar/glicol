@@ -9,7 +9,7 @@ use glicol_synth::{
     sequencer::{Arrange, Choose, Sequencer, Speed},
     signal::{ConstSig, Impulse, Noise, Points},
     synth::{MsgSynth, PatternSynth},
-    Node, Pass, Sum2,
+    Node, OrderedSum2, Pass,
 };
 use glicol_synth::{
     oscillator::{PulseOsc, WavetableBank, WavetableOsc},
@@ -470,7 +470,7 @@ pub fn makenode<const N: usize>(
             vec![],
         ),
         Component::Mix(nodes::Mix { nodes }) => (
-            NodeData::new2(BoxedNodeSend::new(Sum2 {})),
+            NodeData::new2(BoxedNodeSend::new(OrderedSum2::new())),
             nodes.iter().map(ToString::to_string).collect(),
         ),
         Component::Arrange(nodes::Arrange { events }) => {

@@ -67,6 +67,8 @@ pub struct Drive {
     mode: DriveMode,
     x1: f64,
     f1: f64,
+    fx: f64,
+    fy: f64,
     dc: DcBlock,
     p: Params<1>,
 }
@@ -77,6 +79,8 @@ impl Drive {
             mode,
             x1: 0.0,
             f1: mode.big_f(0.0),
+            fx: f64::NAN,
+            fy: 0.0,
             dc: DcBlock::new(10.0, sr),
             p,
         }
@@ -90,15 +94,27 @@ impl<const N: usize> Node<N> for Drive {
         for i in 0..N {
             let g = f.get(0, i, 1.0).clamp(0.0, 1000.0) as f64;
             let u = (g * f.input(i) as f64).clamp(-1e4, 1e4);
-            let fu = mode.big_f(u);
-            let d = u - self.x1;
-            let y = if d.abs() > 1e-5 {
-                (fu - self.f1) / d
+            let y = if u == self.x1 {
+                // constant input (e.g. a per-note control): F(u) == F(x1) is already
+                // known and f(u) is cached, so no transcendental is evaluated
+                let m = 0.5 * (u + self.x1);
+                if m.to_bits() != self.fx.to_bits() {
+                    self.fx = m;
+                    self.fy = mode.f(m);
+                }
+                self.fy
             } else {
-                mode.f(0.5 * (u + self.x1))
+                let fu = mode.big_f(u);
+                let d = u - self.x1;
+                let y = if d.abs() > 1e-5 {
+                    (fu - self.f1) / d
+                } else {
+                    mode.f(0.5 * (u + self.x1))
+                };
+                self.f1 = fu;
+                y
             };
             self.x1 = u;
-            self.f1 = fu;
             let y = y as f32;
             out[0][i] = if mode == DriveMode::Tube {
                 self.dc.process(y)

@@ -115,3 +115,74 @@ impl<const N: usize> Node<N> for SumBuffers {
     }
     fn send_msg(&mut self, _info: Message) {}
 }
+
+/// Like [`Sum2`], but sums the inputs in connection order (`Message::Index`/`IndexOrder`),
+/// so mixes of three or more signals are bit-reproducible across runs (the `HashMap`
+/// iteration order of [`Sum2`] depends on a per-process random hash seed). Mono inputs are
+/// added to every output channel; when all inputs are mono one channel is computed and
+/// copied.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OrderedSum2 {
+    order: Vec<usize>,
+}
+
+impl OrderedSum2 {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Inputs in summation order: the ordered ids first (each once), then any
+    /// connected input missing from the order list.
+    fn for_each<const N: usize>(
+        &self,
+        inputs: &HashMap<usize, Input<N>>,
+        mut f: impl FnMut(&[Buffer<N>]),
+    ) {
+        for id in &self.order {
+            if let Some(input) = inputs.get(id) {
+                f(input.buffers());
+            }
+        }
+        if inputs.keys().any(|id| !self.order.contains(id)) {
+            for (id, input) in inputs.iter() {
+                if !self.order.contains(id) {
+                    f(input.buffers());
+                }
+            }
+        }
+    }
+}
+
+impl<const N: usize> Node<N> for OrderedSum2 {
+    fn process(&mut self, inputs: &mut HashMap<usize, Input<N>>, output: &mut [Buffer<N>]) {
+        let Some((first, rest)) = output.split_first_mut() else {
+            return;
+        };
+        first.silence();
+        let mut all_mono = true;
+        self.for_each(inputs, |b| {
+            all_mono &= b.len() == 1;
+            dasp_slice::add_in_place(first, &b[0]);
+        });
+        for (c, out) in rest.iter_mut().enumerate() {
+            if all_mono {
+                out.copy_from_slice(first);
+                continue;
+            }
+            out.silence();
+            self.for_each(inputs, |b| {
+                dasp_slice::add_in_place(out, b.get(c + 1).unwrap_or(&b[0]));
+            });
+        }
+    }
+    fn send_msg(&mut self, info: Message) {
+        match info {
+            // reconnecting an existing input keeps its first position
+            Message::Index(i) if !self.order.contains(&i) => self.order.push(i),
+            Message::IndexOrder(pos, i) if !self.order.contains(&i) => {
+                self.order.insert(pos.min(self.order.len()), i)
+            }
+            Message::ResetOrder => self.order.clear(),
+            _ => {}
+        }
+    }
+}
