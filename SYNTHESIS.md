@@ -83,7 +83,9 @@ Effects and resonators process the preceding signal:
 
 | Syntax | Parameters |
 |---|---|
-| `trig` | Rising-edge detector: one sample equal to the input when it moves from ≤0 to >0, otherwise 0. Use `~gate >> trig` for one impulse per note (`envperc` retriggers on every positive sample). |
+| `trig [\rise\|\fall]` | Edge detector. `\rise` (default): one sample equal to the input when it moves from ≤0 to >0, otherwise 0. Use `~gate >> trig` for one impulse per note (`envperc` retriggers on every positive sample). `\fall`: one sample equal to the previous (positive) input when it drops to ≤0, i.e. `~gate >> trig \fall` is a note-off impulse (release thumps, damper noise). |
+| `math \op [a] [b]` | Per-sample function of the input. Ops: `\pow a` (sign(x)·\|x\|^a, a −16..16), `\exp2`, `\exp`, `\log2`, `\ln` (x floored at 1e-30), `\recip` (\|x\| floored at 1e-9), `\abs`, `\sqrt` (of max(x,0)), `\clip lo hi`, `\min c`, `\max c`, `\mtof` (MIDI→Hz), `\ftom`, `\db` (dB→gain), `\todb`, `\tanh`. Arguments may be signals. Output is clamped to ±1e9, NaN→0. When the input and arguments are constant over a block (per-note `~pitch`/`~velocity` chains) the value is computed once per block (≈1 ns/sample). Example: `~t60: ~pitch >> math \pow -0.6 >> mul 40`. |
+| `partials freq t60 r1 a1 d1 [r2 a2 d2 ...]` | `modes` with an inline table: 1..16 triples (numbers) of ratio (0.01..64), amplitude (−10..10) and T60 multiplier (0.001..100); mode k rings at freq·r_k with amplitude a_k and T60 t60·d_k. freq/t60 may be signals. Fits measured partials with one node. |
 | `envx attack decay sustain release` | Gate-driven ADSR, output 0..1. attack s (0..600): RC charge toward 1.5 that reaches 1 at `attack`. decay s: T60 of the distance to sustain. sustain 0..1. release s: T60 after the gate falls. A new rising edge restarts the attack from the current level. `sustain 0` gives a pure exponential decay, which also serves as a pitch envelope. |
 | `svf \lp\|\bp\|\hp\|\notch cutoff q` | TPT/ZDF state-variable filter (Zavalishin/Simper). cutoff Hz (1..0.49·sr), q 0.05..100. `\bp` has unity peak gain, and `\lp` has gain q at the cutoff. |
 | `ladder cutoff res drive` | 4-pole ZDF Moog-style ladder. The input of the feedback solve is saturated by tanh, so output stays bounded. cutoff Hz (5..0.45·sr). res 0..1.5 sets feedback k = 4·res and self-oscillates just above 1. drive 0..100 is linear input gain (small-signal passband gain 1 at res 0; no resonance gain compensation). |
@@ -93,7 +95,7 @@ Effects and resonators process the preceding signal:
 | `drive gain [\tanh\|\hard\|\fold\|\tube]` | Waveshaper f(gain·x) with first-order antiderivative anti-aliasing (adds half a sample of latency). gain 0..1000 (linear). `\fold` is sin(π/2·u). `\tube` is the asymmetric tanh(u+0.3)−tanh(0.3) followed by a 10 Hz DC blocker. Default `\tanh`. |
 | `crush bits rate` | Quantise to `bits` (1..24, fractional allowed) after sample-and-hold at `rate` Hz (1..sr; sr disables it). |
 | `chorus rate depth mix` | Three modulated taps (7, 10.5 and 14 ms, LFOs 120° apart, linear interpolation). rate Hz 0..20, depth ms peak-to-peak 0..10, mix 0..1. |
-| `comb ms fb damp` | Feedback comb y = x + fb·LP(y[n−d]). d in ms (0..100, at least one sample, interpolated). fb −0.99..0.99. damp 0..0.99 is a one-pole low-pass in the loop. |
+| `comb ms fb damp [maxms]` | Feedback comb / echo y = x + fb·LP(y[n−d]). d in ms (0..2000, at least one sample, linearly interpolated, signal-capable). fb −0.99..0.99. damp 0..0.99 is a one-pole low-pass in the loop. The line is allocated at construction for the constant `ms`, or for `maxms` (number, 0..2000) when `ms` is a signal; a signal without `maxms` keeps the old 100 ms capacity and is clamped to it. |
 | `rotary speed mix` | Leslie-style rotary speaker. speed 0..1 morphs chorale (horn 0.8 Hz, drum 0.67 Hz) to tremolo (horn 6.7 Hz, drum 5.7 Hz). Rotors ramp with inertia (time constants 0.7 s horn, 2.5 s drum) and start at the requested speed. An 800 Hz crossover feeds each rotor's AM plus Doppler delay. mix 0..1. |
 | `room size decay damp mix` | 8-line Hadamard FDN with three input allpass diffusers. size 0..1 must be a number (it sets the delay lengths, 9–71 ms). decay is broadband T60 s (0.05..30). damp 0..0.95 is a per-line one-pole low-pass. mix 0..1. About 5× cheaper than `plate`, which still has block-latency feedback. |
 
@@ -105,6 +107,13 @@ Sources start a chain:
 | `glottal freq oq [shape]` | Rosenberg-style glottal flow derivative. oq is the open quotient (0.1..0.95). shape 0.3..0.9, default 0.6, is the fraction of the open phase spent opening. The closure step is PolyBLEP-corrected, normalised to a −1 peak, zero mean. |
 | `metal freq` | TR-808 metal bank: six PolyBLEP squares at freq × (1, 1.4827, 1.8003, 2.546, 2.6303, 3.8967); `metal 205.3` gives 205.3/304.4/369.6/522.7/540/800 Hz. Use it for hats, cymbals and cowbell (with `svf`). |
 | `pm freq ratio index [fb]` | Two-operator phase modulation (DX style). index is in radians (−64..64), ratio 0..64, fb 0..2 is modulator self-feedback (averaged over two samples). |
+| `additive freq a1 [a2 ... a16]` | Sustained harmonic sine bank: Σ a_k·sin(2π·k·freq·t), sine phase from 0. Amplitudes −10..10 (signals allowed). Harmonics fade out between 0.4 and 0.45·sr. With constant freq/amplitudes over a block it runs 16 independent complex rotators, re-seeded from an exact phase accumulator every block (no drift): ≈19 ns/sample, versus ≈13 ns per `sin` node. One node replaces an organ's per-drawbar `sin` + `mul` chains. |
+| `dust density [seed]` | Poisson impulses: one-sample spikes of uniform random height (0..1] at `density` per second on average (0..sr/2, signal allowed). Shakers, crackle, collisions (`dust 300 >> svf \bp 5000 2`). |
+| `lfnoise rate [seed]` | Smooth random LFO in [−1, 1]: random points at `rate` per second (0..sr/4, signal allowed), joined by a uniform cubic B-spline (C2-continuous, never exceeds ±1; RMS ≈0.3). Drift, vibrato wander, jitter. |
+
+`dust`/`lfnoise` are deterministic. `seed` is a number (0..1e9). Without it the seed
+is derived from the first argument (its value, or the reference name), so two
+otherwise identical instances need distinct explicit seeds to differ.
 
 `modes` tables. Sources are Fletcher & Rossing, *The Physics of Musical
 Instruments*, beam/membrane theory, and research files 01, 03 and 04 in
@@ -156,9 +165,54 @@ trig 0.4, envx 17, svf 8 (31 modulated), ladder 33 (48 modulated), modes 7
 stiff, 91 frequency-modulated), formant 24 (66 vowel-modulated), drive 23 tanh /
 6 hard, crush 9, chorus 61, comb 8, rotary 48, room 41 (stock `plate` 227). The
 source totals, including graph overhead, are unison 45 (7 saws) / 116 (16
-squares), glottal 26, metal 50 and pm 54. A ten-node string voice
-(burst + envx + string + svf + drive) runs at ≈170 ns/sample, about 360× real
-time at 16 kHz. Shared-machine timings vary by roughly ±30 %.
+squares), glottal 26, metal 50 and pm 54. Shared-machine timings vary by roughly
+±30 %; the engine figures below are from a quiet machine.
+
+### Engine performance
+
+Whole-voice throughput (`cargo test --release -p glicol --test engine_perf --
+--ignored --nocapture patch_throughput`): five default templates of the
+music-decompiler instrument bank (40–70 nodes each), 24 notes of 1 s + 2 s
+tail at 16 kHz through `OfflineRenderer`, per-voice real-time factor:
+
+| patch | before | after |
+|---|---|---|
+| piano (2 strings, 7 svf, room) | 140× (446 ns/sample) | 234× (268) |
+| guitar (2 strings, 5 svf) | 258× | 378× |
+| vibes (3 modes, envx) | 222× | 388× |
+| snare (modes, svf, room) | 168× | 256× |
+| organ (6 sin, chorus, rotary) | 132× | 169× |
+
+What changed (all bit-identical except where noted):
+- **Denormals.** `Engine::next_block` runs inside `glicol_synth::DenormalGuard`
+  (x86_64 MXCSR FTZ+DAZ, aarch64 FPCR.FZ; restored on drop, so the host
+  thread's mode is unchanged afterwards). Results below 1.2e-38 (f32) /
+  2.2e-308 (f64) become 0 — an output change at the −700 dB level. Before, a
+  held `envx … 0 …` (sustain 0) cost 15 → 57 ns/sample once its level went
+  subnormal, legacy `plate` 286 → 438. `envx` now also snaps onto its sustain
+  level when within 1e-10 (−200 dB) and `svf`/`ladder`/`formant` flush their
+  states once per block instead of per sample (bounded difference < 1e-20).
+  `decaying_tails_stay_fast` guards this.
+- **Checked rendering.** `try_next_block`'s non-finite scan is branch-free and
+  vectorises (it cost about as much as a `mul` node per node).
+- **`mul`/`add`** compute each output channel with one vectorisable loop and
+  copy the left channel for mono inputs (~0.9 → 0.3 ns/sample of work).
+- **`mix`** sums in connection order (`OrderedSum2`) and computes one channel
+  for mono inputs. The old `Sum2` iterated a `HashMap` whose hasher is seeded
+  per process, so 3+ input mixes differed in the last bits between runs;
+  renders now differ from the old ones by ≤1.2e-7 and are reproducible.
+- **Constant controls.** Instrument nodes detect controls that are constant
+  over a block (numbers, or signals such as `~pitch` chains holding one value)
+  and compute coefficients once per block: `envx` 12 → 5–6 ns, `svf` 11 → 7.
+  `modes`/`string`/`formant` already cached coefficients on change (4-sample
+  control rate), so their constant-control cost was not the problem.
+- **`drive`** caches f(u) for a constant input: `~pitch >> mul k >> drive 1`
+  (keyscaling) went from ≈50 to ≈5 ns/sample.
+
+Remaining per-node cost: graph traversal plus the `HashMap` input map is
+≈0.5 ns/sample per node at 64-sample blocks; stock `sin` ≈13 (use `additive`),
+`chorus` ≈60–70, `rotary` ≈55, `room` ≈50. `engine_perf` also has
+`node_overhead` (30-node chains per node type) and `tail_cost_by_node`.
 
 Caveats:
 - `string` and `modes` with modulated frequency recompute coefficients every 4
@@ -179,13 +233,16 @@ Caveats:
 - Mode/vowel tables are literature-based starting points with simple amplitude
   guesses. Sample perturbations per persona rather than treating them as measured
   instruments.
-- Only `room` size is construction-time; every other control may be a signal.
+- Construction-time numbers: `room` size, `comb` maxms, `partials` tables and the
+  `dust`/`lfnoise` seeds; every other control may be a signal.
+- `svf` clamps a cutoff above 0.49·sr to 0.49·sr (constants above Nyquist are
+  rejected, signals are clamped silently).
 
 ## Literal note performances
 
 `OfflineRenderer<N>` accepts independent note events with onset seconds,
-duration seconds, MIDI pitch and velocity. Patches reference three reserved
-controls and must not define them:
+duration seconds, MIDI pitch and velocity. Patches reference four reserved
+controls (`glicol::RESERVED_CONTROLS`) and must not define them:
 
 ```text
 ~env: ~gate >> adsr 0.01 0.1 0.6 0.2
@@ -194,7 +251,12 @@ out: wavetable \basic ~pitch 0.5 >> mul ~env >> mul ~velocity >> mul 0.2
 
 The renderer creates fresh per-note DSP state and mixes at known sample offsets.
 Overlapping notes, including repeated pitches, have independent gates and release
-tails. `~pitch` is Hz, `~gate` is 0/1, and `~velocity` is 0..1. The patch decides
+tails. `~pitch` is Hz, `~gate` is 0/1, `~velocity` is 0..1, and `~dur` is the
+note's hold time in seconds (the sample-quantised gate length, constant through
+the note and its tail), so effects can follow the gate without per-note patch
+text: e.g. a filter sweep whose T60 spans the held part,
+`~sw: ~gate >> envx 0 ~dur 0 0.05 >> mul 3000 >> add 200`, or
+`~gate >> trig \fall` for a note-off event. The patch decides
 how velocity changes the sound; it is not automatically applied a second time.
 Note duration controls the gate; the caller supplies an explicit release-tail
 budget. Results are exactly the requested number of stereo float32 frames,
