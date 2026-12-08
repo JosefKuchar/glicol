@@ -3,7 +3,7 @@ comment = _{ "//" ~ (!NEWLINE ~ ANY)* ~ NEWLINE* ~ !NEWLINE}
 line = ${ reference ~ WHITESPACE* ~ ":" ~ WHITESPACE* ~ chain}
 chain = ${ node ~ (WHITESPACE* ~ "\n"? ~ WHITESPACE* ~ ((">>" ~ WHITESPACE* ~ node) | comment) )*  }
 
-node = ${ (wavetable|pulse|gate|reverb|arrange|psampler|mix|seq|choose|mul|add|sin|saw|squ|tri|pan|speed|noise|onepole|
+node = ${ (instrument|wavetable|pulse|gate|reverb|arrange|psampler|mix|seq|choose|mul|add|sin|saw|squ|tri|pan|speed|noise|onepole|
 sp|constsig|lpf|rhpf|onepole|imp|delayn|delayms|envperc|apfmsgain|plate|sendpass|
 get|bd|sn|hh|expr|eval|points|meta|sawsynth|squsynth|trisynth|balance|adc|pattern_synth|msgsynth|adsr) }
 
@@ -122,3 +122,28 @@ waveparam = _{number | reference}
 pulse = ${"pulse" ~ WHITESPACE+ ~ waveparam ~ WHITESPACE+ ~ waveparam}
 wavetable = ${"wavetable" ~ WHITESPACE+ ~ symbol ~ WHITESPACE+ ~ waveparam ~ WHITESPACE+ ~ waveparam}
 gate = ${"gate" ~ WHITESPACE+ ~ number ~ WHITESPACE+ ~ number}
+
+// ---- Instrument primitives (instrument-primitives branch) ----
+// Self-contained per-sample DSP nodes; parameters are numbers or signal references.
+iparam = _{ number | reference }
+iarg = _{ WHITESPACE+ ~ iparam }
+isym = _{ WHITESPACE+ ~ symbol }
+instrument = ${ trig | envx | svf | ladder | modes | string | unison | glottal | formant |
+    drive | crush | chorus | comb | rotary | room | metal | pm }
+trig = ${ "trig" ~ !(ASCII_ALPHANUMERIC | "_") }
+envx = ${ "envx" ~ iarg ~ iarg ~ iarg ~ iarg }
+svf = ${ "svf" ~ isym ~ iarg ~ iarg }
+ladder = ${ "ladder" ~ iarg ~ iarg ~ iarg }
+modes = ${ "modes" ~ isym ~ iarg ~ iarg ~ iarg? ~ iarg? ~ iarg? }
+string = ${ "string" ~ iarg ~ iarg ~ iarg ~ iarg? ~ iarg? }
+unison = ${ "unison" ~ iarg ~ iarg ~ iarg ~ isym? }
+glottal = ${ "glottal" ~ iarg ~ iarg ~ iarg? }
+formant = ${ "formant" ~ iarg ~ iarg ~ iarg? }
+drive = ${ "drive" ~ iarg ~ isym? }
+crush = ${ "crush" ~ iarg ~ iarg }
+chorus = ${ "chorus" ~ iarg ~ iarg ~ iarg }
+comb = ${ "comb" ~ iarg ~ iarg ~ iarg }
+rotary = ${ "rotary" ~ iarg ~ iarg }
+room = ${ "room" ~ iarg ~ iarg ~ iarg ~ iarg }
+metal = ${ "metal" ~ iarg }
+pm = ${ "pm" ~ iarg ~ iarg ~ iarg ~ iarg? }

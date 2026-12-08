@@ -5,6 +5,8 @@ use std::sync::{Arc, OnceLock};
 // todo: When error, the error info still updates some nodes..
 
 pub mod util;
+// Instrument primitives (instrument-primitives branch)
+mod instrument;
 use std::collections::VecDeque;
 
 use util::makenode;
@@ -250,6 +252,21 @@ impl<const N: usize> Engine<N> {
         // Validate references before diffing so rejected code cannot mutate the live graph.
         for chain in new_ast.get().nodes.values() {
             for (position, component) in chain.iter().enumerate() {
+                // instrument primitives (instrument-primitives branch)
+                if let Component::Instrument(inst) = component {
+                    if position == 0 && !inst.kind.is_source() {
+                        return Err(EngineError::InvalidParameter(format!(
+                            "{} needs a preceding signal",
+                            inst.kind.name()
+                        )));
+                    }
+                    if position > 0 && inst.kind.is_source() {
+                        return Err(EngineError::InvalidParameter(format!(
+                            "{} is a source; place it at the start of a chain",
+                            inst.kind.name()
+                        )));
+                    }
+                }
                 if position == 0
                     && matches!(
                         component,

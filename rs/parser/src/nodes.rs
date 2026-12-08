@@ -52,6 +52,7 @@ where
 
 #[derive(PartialEq, Debug)]
 pub enum Component<'ast> {
+    Instrument(Instrument<'ast>),
     Pulse(Pulse<'ast>),
     Wavetable(Wavetable<'ast>),
     Gate(Gate),
@@ -102,6 +103,7 @@ pub enum Component<'ast> {
 impl<'ast> Component<'ast> {
     pub fn all_references<'a>(&'a self) -> Vec<&'ast str> {
         match self {
+            Self::Instrument(i) => i.references(),
             Self::Pulse(Pulse { frequency, width }) => [frequency, width]
                 .into_iter()
                 .filter_map(|p| match p {
@@ -1194,6 +1196,122 @@ impl Node<'_> for Gate {
         Ok(Self {
             onset: pairs.next_parsed(span)?,
             duration: pairs.next_parsed(span)?,
+        })
+    }
+}
+
+// ---- Instrument primitives (instrument-primitives branch) ----
+
+/// Which self-contained instrument primitive a [`Instrument`] component builds.
+#[derive(PartialEq, Eq, Debug, Clone, Copy)]
+pub enum InstrumentKind {
+    Trig,
+    Envx,
+    Svf,
+    Ladder,
+    Modes,
+    String,
+    Unison,
+    Glottal,
+    Formant,
+    Drive,
+    Crush,
+    Chorus,
+    Comb,
+    Rotary,
+    Room,
+    Metal,
+    Pm,
+}
+
+impl InstrumentKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Trig => "trig",
+            Self::Envx => "envx",
+            Self::Svf => "svf",
+            Self::Ladder => "ladder",
+            Self::Modes => "modes",
+            Self::String => "string",
+            Self::Unison => "unison",
+            Self::Glottal => "glottal",
+            Self::Formant => "formant",
+            Self::Drive => "drive",
+            Self::Crush => "crush",
+            Self::Chorus => "chorus",
+            Self::Comb => "comb",
+            Self::Rotary => "rotary",
+            Self::Room => "room",
+            Self::Metal => "metal",
+            Self::Pm => "pm",
+        }
+    }
+    /// Sources start a chain; every other primitive processes the preceding signal.
+    pub fn is_source(self) -> bool {
+        matches!(self, Self::Unison | Self::Glottal | Self::Metal | Self::Pm)
+    }
+}
+
+/// A native instrument primitive: optional leading/trailing symbol plus numeric/signal params.
+#[derive(PartialEq, Debug)]
+pub struct Instrument<'a> {
+    pub kind: InstrumentKind,
+    pub symbol: Option<&'a str>,
+    pub params: Vec<NumberOrRef<&'a str>>,
+}
+
+impl<'a> Instrument<'a> {
+    pub fn references(&self) -> Vec<&'a str> {
+        self.params
+            .iter()
+            .filter_map(|p| match p {
+                NumberOrRef::Ref(r) => Some(*r),
+                NumberOrRef::Number(_) => None,
+            })
+            .collect()
+    }
+}
+
+impl<'a> Node<'a> for Instrument<'a> {
+    fn parse_from_iter(
+        pairs: &mut Pairs<'a, Rule>,
+        span: Span<'a>,
+    ) -> Result<Self, Box<Error<Rule>>> {
+        let inner = pairs
+            .next()
+            .ok_or_else(|| span.as_end_span().to_err_with_positives([Rule::instrument]))?;
+        let kind = match_or_return_err!(inner,
+            Rule::trig => { InstrumentKind::Trig },
+            Rule::envx => { InstrumentKind::Envx },
+            Rule::svf => { InstrumentKind::Svf },
+            Rule::ladder => { InstrumentKind::Ladder },
+            Rule::modes => { InstrumentKind::Modes },
+            Rule::string => { InstrumentKind::String },
+            Rule::unison => { InstrumentKind::Unison },
+            Rule::glottal => { InstrumentKind::Glottal },
+            Rule::formant => { InstrumentKind::Formant },
+            Rule::drive => { InstrumentKind::Drive },
+            Rule::crush => { InstrumentKind::Crush },
+            Rule::chorus => { InstrumentKind::Chorus },
+            Rule::comb => { InstrumentKind::Comb },
+            Rule::rotary => { InstrumentKind::Rotary },
+            Rule::room => { InstrumentKind::Room },
+            Rule::metal => { InstrumentKind::Metal },
+            Rule::pm => { InstrumentKind::Pm },
+        );
+        let mut symbol = None;
+        let mut params = vec![];
+        for pair in inner.into_inner() {
+            if pair.as_rule() == Rule::symbol {
+                symbol = Some(pair.as_str());
+            } else {
+                params.push(NumberOrRef::parse(pair)?);
+            }
+        }
+        Ok(Self {
+            kind,
+            symbol,
+            params,
         })
     }
 }

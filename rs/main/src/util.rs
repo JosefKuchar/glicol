@@ -47,6 +47,7 @@ pub fn makenode<const N: usize>(
 ) -> Result<(GlicolNodeData<N>, Vec<String>), EngineError> {
     validate_component(component, sr, bpm)?;
     let (nodedata, reflist) = match component {
+        Component::Instrument(inst) => crate::instrument::make::<N>(inst, sr)?,
         Component::Gate(nodes::Gate { onset, duration }) => (
             Gate::new(
                 (*onset as f64 * sr as f64).round() as usize,
