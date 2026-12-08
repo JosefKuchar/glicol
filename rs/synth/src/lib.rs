@@ -37,6 +37,8 @@ pub use node::{
     compound, delay, effect, envelope, filter, operator, oscillator, sequencer, signal, synth,
 };
 pub use node::{Input, Node};
+// Instrument primitives (instrument-primitives branch)
+pub use node::instrument;
 // pub use node::*; // TODO: Do not expose every struct here
 
 mod buffer;

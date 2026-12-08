@@ -32,6 +32,9 @@ pub mod compound;
 // pub use compound::*;
 
 pub mod synth;
+
+// Instrument primitives (instrument-primitives branch)
+pub mod instrument;
 // pub use synth::*;
 
 #[cfg(feature = "use-samples")]
