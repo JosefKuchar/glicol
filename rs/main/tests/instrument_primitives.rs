@@ -727,3 +727,35 @@ fn bench_primitives() {
         1e9 / (t * sr as f64)
     );
 }
+
+/// The example voices documented in SYNTHESIS.md must stay valid.
+#[test]
+fn documented_examples_render() {
+    let renderer = OfflineRenderer::<64>::new(16000).unwrap();
+    let notes = [NoteEvent {
+        onset_seconds: 0.0,
+        duration_seconds: 0.3,
+        midi_pitch: 57.0,
+        velocity: 0.8,
+    }];
+    for patch in [
+        r#"// marimba: one impulse per note into tuned-bar modes
+~hit: ~gate >> trig >> mul ~velocity
+out: ~hit >> svf \lp 3000 0.5 >> mul 8 >> modes \marimba ~pitch 1.2 1.5 0.3 >> mul 0.4"#,
+        r#"// plucked string: short noise burst exciter
+~burst: ~gate >> envx 0 0.008 0 0.004 >> mul ~velocity
+out: noise 7 >> mul ~burst >> string ~pitch 3 0.55 0.18 0.03"#,
+        r#"// tom with an exponential pitch drop
+~drop: ~gate >> envx 0 0.25 0 0.05 >> mul 0.3 >> add 1
+~f: ~drop >> mul ~pitch
+out: ~gate >> trig >> modes \tom ~f 0.5 1.5 -0.5 0.03"#,
+        r#"// acid bass
+~env: ~gate >> envx 0.002 0.3 0 0.05
+~c: ~env >> mul 2500 >> add 250
+out: unison ~pitch 1 0 >> ladder ~c 1.05 2 >> mul ~env >> drive 1.5"#,
+    ] {
+        let audio = renderer.render_notes(patch, &notes, 16000, 0.5).unwrap();
+        let mono: Vec<f32> = audio.iter().map(|f| f[0]).collect();
+        assert!(finite(&mono) && rms(&mono) > 1e-3, "{patch}");
+    }
+}

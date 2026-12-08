@@ -65,6 +65,122 @@ node creation, rounded to the nearest sample. `Gate::new(onset, duration)` uses
 integer sample counts in Rust. `gate`, `pulse` and `wavetable` are source nodes
 and start a chain; route them into effects or modulation references.
 
+## Instrument primitives
+
+Native, self-contained nodes for parametric drums, percussion, keys, organs,
+plucked strings, voice and synth patches. All recursion (resonators, waveguides,
+combs, reverb) lives inside a node, so feedback is sample-accurate and output does
+not depend on the block size. Every numeric parameter accepts a constant or a
+`~signal` reference read per sample, unless noted. Constants are range-checked
+when the patch loads (out-of-range values, unknown symbols, an effect at the start
+of a chain or a source after `>>` are errors); signal values are clamped to the
+same ranges at run time and non-finite values fall back to safe defaults.
+Frequencies are clamped below Nyquist and coefficients derive from the sample
+rate (8–192 kHz). Nodes are mono and deterministic, and they allocate only at
+construction.
+
+Effects and resonators process the preceding signal:
+
+| Syntax | Parameters |
+|---|---|
+| `trig` | Rising-edge detector: one sample equal to the input when it moves from ≤0 to >0, otherwise 0. Use `~gate >> trig` for one impulse per note (`envperc` retriggers on every positive sample). |
+| `envx attack decay sustain release` | Gate-driven ADSR, output 0..1. attack s (0..600): RC charge toward 1.5 that reaches 1 at `attack`. decay s: T60 of the distance to sustain. sustain 0..1. release s: T60 after the gate falls. A new rising edge restarts the attack from the current level. `sustain 0` gives a pure exponential decay, which also serves as a pitch envelope. |
+| `svf \lp\|\bp\|\hp\|\notch cutoff q` | TPT/ZDF state-variable filter (Zavalishin/Simper). cutoff Hz (1..0.49·sr), q 0.05..100. `\bp` has unity peak gain, and `\lp` has gain q at the cutoff. |
+| `ladder cutoff res drive` | 4-pole ZDF Moog-style ladder. The input of the feedback solve is saturated by tanh, so output stays bounded. cutoff Hz (5..0.45·sr). res 0..1.5 sets feedback k = 4·res and self-oscillates just above 1. drive 0..100 is linear input gain (small-signal passband gain 1 at res 0; no resonance gain compensation). |
+| `modes \table freq t60 [damp] [bright] [detune]` | Modal bank of up to 32 decaying sinusoids (complex one-pole per mode). An input impulse of height h gives mode k the amplitude h·a_k. freq Hz (mode ratio 1). t60 s (0.001..60) for a ratio-1 mode. damp −1..4, default 1: t60_k = t60·ratio_k^−damp. bright −4..4, default 0: a_k ·= ratio_k^bright. detune −0.5..0.5, default 0: fixed-seeded relative jitter of modes 2+ (negative mirrors the pattern). Modes at or above 0.45·sr are muted. Output passes a 3 Hz DC blocker. Coefficients follow signal controls every 4 samples. |
+| `string freq t60 bright [pos] [stiff]` | Extended Karplus–Strong single-delay-loop string. The input is the excitation (impulse, noise burst, filtered click). freq Hz (20..min(0.45, 1/3)·sr). t60 s (0.005..60): decay of the fundamental. bright 0..1: T60 at the 6th harmonic is t60·10^(−2(1−bright)), i.e. 1× at 1 and 0.01× at 0. pos 0..0.5, default 0 (off): pluck-position comb on the excitation; 0.5 removes even harmonics. stiff 0..1, default 0: inharmonicity B = 0.02·stiff², f_n ≈ n·f0·√(1+B·n²), fitted at partial min(8, 0.3·sr/f0) with six first-order allpasses. The loop phase delay at f0 (Thiran allpass + loss + dispersion) is solved exactly, so the fundamental is in tune for every setting. The output is DC-blocked. Coefficients follow signal controls every 4 samples. |
+| `formant vowel size [bw]` | Cascade of 5 Klatt resonators, normalised to unity gain at F1. vowel 0..4 morphs a→e→i→o→u (geometric interpolation; F1–F3 from Peterson & Barney 1952 male averages, F4/F5 and bandwidths from Klatt 1980). size 0.5..2 scales formant frequencies (≈1.15 female, ≈1.3 child). bw 0.1..10, default 1, scales bandwidths. Formants above 0.45·sr are bypassed. 4-sample control rate. |
+| `drive gain [\tanh\|\hard\|\fold\|\tube]` | Waveshaper f(gain·x) with first-order antiderivative anti-aliasing (adds half a sample of latency). gain 0..1000 (linear). `\fold` is sin(π/2·u). `\tube` is the asymmetric tanh(u+0.3)−tanh(0.3) followed by a 10 Hz DC blocker. Default `\tanh`. |
+| `crush bits rate` | Quantise to `bits` (1..24, fractional allowed) after sample-and-hold at `rate` Hz (1..sr; sr disables it). |
+| `chorus rate depth mix` | Three modulated taps (7, 10.5 and 14 ms, LFOs 120° apart, linear interpolation). rate Hz 0..20, depth ms peak-to-peak 0..10, mix 0..1. |
+| `comb ms fb damp` | Feedback comb y = x + fb·LP(y[n−d]). d in ms (0..100, at least one sample, interpolated). fb −0.99..0.99. damp 0..0.99 is a one-pole low-pass in the loop. |
+| `rotary speed mix` | Leslie-style rotary speaker. speed 0..1 morphs chorale (horn 0.8 Hz, drum 0.67 Hz) to tremolo (horn 6.7 Hz, drum 5.7 Hz). Rotors ramp with inertia (time constants 0.7 s horn, 2.5 s drum) and start at the requested speed. An 800 Hz crossover feeds each rotor's AM plus Doppler delay. mix 0..1. |
+| `room size decay damp mix` | 8-line Hadamard FDN with three input allpass diffusers. size 0..1 must be a number (it sets the delay lengths, 9–71 ms). decay is broadband T60 s (0.05..30). damp 0..0.95 is a per-line one-pole low-pass. mix 0..1. About 5× cheaper than `plate`, which still has block-latency feedback. |
+
+Sources start a chain:
+
+| Syntax | Parameters |
+|---|---|
+| `unison freq voices detune [\saw\|\squ]` | PolyBLEP saw (default) or square bank. voices 1..16 (rounded). detune cents 0..1200: outer voices at ±detune, linear spread. Fixed-seeded random start phases, level ·1/√voices. |
+| `glottal freq oq [shape]` | Rosenberg-style glottal flow derivative. oq is the open quotient (0.1..0.95). shape 0.3..0.9, default 0.6, is the fraction of the open phase spent opening. The closure step is PolyBLEP-corrected, normalised to a −1 peak, zero mean. |
+| `metal freq` | TR-808 metal bank: six PolyBLEP squares at freq × (1, 1.4827, 1.8003, 2.546, 2.6303, 3.8967); `metal 205.3` gives 205.3/304.4/369.6/522.7/540/800 Hz. Use it for hats, cymbals and cowbell (with `svf`). |
+| `pm freq ratio index [fb]` | Two-operator phase modulation (DX style). index is in radians (−64..64), ratio 0..64, fb 0..2 is modulator self-feedback (averaged over two samples). |
+
+`modes` tables. Sources are Fletcher & Rossing, *The Physics of Musical
+Instruments*, beam/membrane theory, and research files 01, 03 and 04 in
+music-decompiler. Amplitudes are generic starting points:
+
+| Table | Ratios / notes |
+|---|---|
+| `\bar` | free-free uniform bar 1, 2.756, 5.404, 8.933, 13.34, 18.64, 24.81, 31.87 |
+| `\marimba`, `\xylo`, `\vibe` | tuned bars 1:4:9.9(:17.2), 1:3:6.1(:9.8), 1:4:10 (+9.2) |
+| `\glock` | 1, 2.71, 5.15, 8.43, 12.5 |
+| `\tube` | tubular bell: (2n+1)²/40.5, so freq is the strike tone (mode 4 = 2·freq) |
+| `\bell` | church bell: hum 0.5, prime 1, tierce 1.2, quint 1.5, nominal 2, 2.5, 2.67, 3, 4, 5.33 |
+| `\membrane` | ideal membrane Bessel zeros j_mn/j_01 (16 modes: 1, 1.594, 2.136, 2.296, ...) |
+| `\tom` = `\drum` | air-loaded (timpani-like) membrane 1, 1.5, 1.98, 2.44, 2.94, 3.43 + 1.65, 2.28 |
+| `\plate` | simply supported plate, aspect 1.37, 32 lowest modes |
+| `\tine` | Rhodes-like clamped-free beam 1, 6.267, 17.55, 34.39 + tone-bar mode at 1.0035 |
+| `\wood` | 1, 2.57, 4.02, 6.1 (wood block/claves; use a short t60) |
+| `\string` | harmonics 1..16, amplitude 1/k |
+| `\pan` | steel pan/handpan 1:2:3 with beating pairs (+0.3 %, +0.3 %, +0.33 %) |
+| `\cymbal`, `\gong` | 32 fixed-seeded, log-spaced inharmonic modes over 1..24 and 1..7 |
+
+Example voices (`rs/main/examples/instrument_primitives.rs` renders 12):
+
+```text
+// marimba: one impulse per note into tuned-bar modes
+~hit: ~gate >> trig >> mul ~velocity
+out: ~hit >> svf \lp 3000 0.5 >> mul 8 >> modes \marimba ~pitch 1.2 1.5 0.3 >> mul 0.4
+
+// plucked string: short noise burst exciter
+~burst: ~gate >> envx 0 0.008 0 0.004 >> mul ~velocity
+out: noise 7 >> mul ~burst >> string ~pitch 3 0.55 0.18 0.03
+
+// tom with an exponential pitch drop
+~drop: ~gate >> envx 0 0.25 0 0.05 >> mul 0.3 >> add 1
+~f: ~drop >> mul ~pitch
+out: ~gate >> trig >> modes \tom ~f 0.5 1.5 -0.5 0.03
+
+// acid bass
+~env: ~gate >> envx 0.002 0.3 0 0.05
+~c: ~env >> mul 2500 >> add 250
+out: unison ~pitch 1 0 >> ladder ~c 1.05 2 >> mul ~env >> drive 1.5
+```
+
+Cost on one core (release build, 16 kHz, 64-sample blocks; `cargo test --release
+-p glicol --test instrument_primitives -- --ignored --nocapture bench`). Figures
+are per-sample cost minus a `noise` source chain (≈13 ns including graph overhead):
+trig 0.4, envx 17, svf 8 (31 modulated), ladder 33 (48 modulated), modes 7
+(8 modes) / 24 (32 modes) / 126 (32 modes, frequency-modulated), string 20 (28
+stiff, 91 frequency-modulated), formant 24 (66 vowel-modulated), drive 23 tanh /
+6 hard, crush 9, chorus 61, comb 8, rotary 48, room 41 (stock `plate` 227). The
+source totals, including graph overhead, are unison 45 (7 saws) / 116 (16
+squares), glottal 26, metal 50 and pm 54. A ten-node string voice
+(burst + envx + string + svf + drive) runs at ≈170 ns/sample, about 360× real
+time at 16 kHz. Shared-machine timings vary by roughly ±30 %.
+
+Caveats:
+- `string` and `modes` with modulated frequency recompute coefficients every 4
+  samples. Fitting a new `stiff` value (or a >2 % frequency change with stiff > 0)
+  runs a 48-point search, a few µs per refit. Fast vibrato on a stiff string is
+  therefore the most expensive combination.
+- `string`: a long t60 combined with low brightness on high notes cannot be met
+  by the one-pole loss filter without DC loop gain ≥ 1. Brightness is then raised
+  automatically (DC loop gain is capped at 0.9995). `pos` comb gain ranges 0..2, and
+  exciter spectra (e.g. a low-passed click) shape the harmonic roll-off.
+- `stiff` follows the stiff-string law within ≈15 % up to the fitted partial; it is
+  not a calibrated piano model.
+- `ladder` has no resonance gain compensation (bass thins as res rises, as in the
+  hardware). Saturation is a fast rational tanh.
+- `drive` is first-order ADAA only. In a 1.46 kHz sine test at 16 kHz with gain 6,
+  alias energy was 7–8× lower than naive shaping, not zero. Oversample for heavy
+  folding.
+- Mode/vowel tables are literature-based starting points with simple amplitude
+  guesses. Sample perturbations per persona rather than treating them as measured
+  instruments.
+- Only `room` size is construction-time; every other control may be a signal.
+
 ## Literal note performances
 
 `OfflineRenderer<N>` accepts independent note events with onset seconds,
@@ -171,6 +287,7 @@ size. It is not sample-wise recursive DSP. Implement feedback oscillators,
 resonators and physical models inside dedicated stateful nodes.
 
 Granular/spectral synthesis, convolution, a complete modulation matrix,
-compressors/limiters, efficient unison, additional filter families, and polished
-preset instruments are still extensions to build. This fork now has useful
+compressors/limiters, hard-sync oscillators and polished preset instruments are
+still extensions to build (unison, SVF/ladder filters, resonators and waveguide
+strings now exist as instrument primitives above). This fork now has useful
 foundations and regression coverage, not all of those finished features.

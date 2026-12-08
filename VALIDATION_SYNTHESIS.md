@@ -62,3 +62,36 @@ check. All four fail against the original upstream commit and pass in this fork.
 ```sh
 cargo test --manifest-path rs/Cargo.toml -p glicol_synth --test resonant_filters
 ```
+
+## Instrument primitives — 2026-12-08
+
+Branch `instrument-primitives`, Rust 1.98.1, Linux x86_64. Nodes and syntax are
+documented in [SYNTHESIS.md](SYNTHESIS.md#instrument-primitives); the checks are in
+[rs/main/tests/instrument_primitives.rs](rs/main/tests/instrument_primitives.rs).
+
+- Native suite with `use-meta,use-samples` (debug and the release primitive
+  suite): all previous tests still pass, plus 15 new primitive tests. These cover
+  parsing with constants and signal references at 8/16/44.1/48/96 kHz,
+  rejection of invalid patches, block-size invariance (N=1 vs 64), and one
+  `trig` pulse per edge. They check `envx` T60 segments and SVF magnitudes (LP gain
+  q at cutoff, BP unity peak, notch depth). They check ladder bounds and
+  self-oscillation, `modes` partial placement (<2 cents) and T60 (±4 %), and
+  per-mode damping.
+- `string` tuning error is at most 0.18 cents over 30 Hz–2 kHz at 16 and 48 kHz,
+  for bright 0.1–1 and stiff 0–0.6. Fundamental T60 is within 1 %. Stiffness
+  stretches partials 4 and 8 within ≈15 % of f_n = n f0 √(1+Bn²). Pluck
+  position 0.5 removes the 2nd harmonic.
+- ADAA `drive`: alias/harmonic energy ratio, 1.46 kHz sine, gain 6, 16 kHz:
+  tanh 1.4e-3 vs naive 1.0e-2; hard 2.5e-3 vs 1.9e-2; fold 0.33 vs 2.6.
+- Twelve example voices (`--example instrument_primitives`) rendered at 16 and
+  48 kHz were finite. Pitched voices peak at the expected fundamental or partial,
+  with no DC above 1e-3. They render 150–600× real time, including per-note
+  engine construction.
+- The music-decompiler Python extension, built against this checkout through
+  its cargo `[patch]`, rendered a `modes \marimba` patch with its spectral peak
+  at 440 Hz.
+- `cargo clippy` is not installed in the shared toolchain, so it was not run.
+  New/changed Rust files are rustfmt-clean, and `git diff --check` is clean.
+  `glicol-wasm` cannot be checked on the host: rhai rejects `wasm-bindgen` on
+  non-wasm targets, before and after this change, and no wasm32 target is
+  installed.
