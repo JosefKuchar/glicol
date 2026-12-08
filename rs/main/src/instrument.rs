@@ -4,8 +4,9 @@ use crate::util::GlicolNodeData;
 use crate::EngineError;
 use glicol_parser::nodes::{Instrument, InstrumentKind, NumberOrRef};
 use glicol_synth::instrument::{
-    Chorus, Comb, Crush, Drive, DriveMode, Envx, Formant, Glottal, KsString, Ladder, Metal,
-    ModeTable, Modes, Params, Pm, Room, Rotary, Svf, SvfMode, Trig, Unison, UnisonWave,
+    Additive, Chorus, Comb, Crush, Drive, DriveMode, Dust, Envx, Formant, Glottal, KsString,
+    Ladder, LfNoise, Math, MathOp, Metal, ModeTable, Modes, Params, Pm, Room, Rotary, Svf, SvfMode,
+    Trig, Unison, UnisonWave, ADDITIVE_PARTIALS, MATH_LIMIT,
 };
 use glicol_synth::Node;
 
@@ -68,7 +69,15 @@ pub fn make<const N: usize>(
     let nyq = sr as f32 * 0.5;
     let r = &mut refs;
     let data = match inst.kind {
-        InstrumentKind::Trig => Trig::new().to_boxed_nodedata(1),
+        InstrumentKind::Trig => match symbol(inst) {
+            None | Some("rise") => Trig::new().to_boxed_nodedata(1),
+            Some("fall") => Trig::falling().to_boxed_nodedata(1),
+            Some(other) => {
+                return Err(invalid(format!(
+                    "trig mode must be \\rise or \\fall, got {other}"
+                )))
+            }
+        },
         InstrumentKind::Envx => {
             let t = 600.0;
             let p = params(
@@ -219,12 +228,16 @@ pub fn make<const N: usize>(
             Chorus::new(p, sr).to_boxed_nodedata(1)
         }
         InstrumentKind::Comb => {
+            if let Some(NumberOrRef::Ref(_)) = inst.params.get(3) {
+                return Err(invalid("comb maxms must be a number".into()));
+            }
             let p = params(
                 inst,
                 [
-                    ("ms", 0.0, 100.0, REQ),
+                    ("ms", 0.0, 2000.0, REQ),
                     ("fb", -0.99, 0.99, REQ),
                     ("damp", 0.0, 0.99, REQ),
+                    ("maxms", 0.0, 2000.0, 0.0),
                 ],
                 r,
             )?;
@@ -268,6 +281,123 @@ pub fn make<const N: usize>(
                 r,
             )?;
             Pm::new(p, sr).to_boxed_nodedata(1)
+        }
+        InstrumentKind::Math => {
+            let name = symbol(inst).unwrap_or("");
+            let op = MathOp::from_name(name).ok_or_else(|| {
+                invalid(format!(
+                    "unknown math op {name} (pow exp2 exp log2 ln recip abs sqrt clip min max \
+                     mtof ftom db todb tanh)"
+                ))
+            })?;
+            if inst.params.len() != op.arity() {
+                return Err(invalid(format!(
+                    "math \\{name} takes {} parameter(s)",
+                    op.arity()
+                )));
+            }
+            let (lo, hi) = if op == MathOp::Pow {
+                (-16.0, 16.0)
+            } else {
+                (-MATH_LIMIT, MATH_LIMIT)
+            };
+            let p = params(inst, [("a", lo, hi, 0.0), ("b", lo, hi, 0.0)], r)?;
+            Math::new(op, p).to_boxed_nodedata(1)
+        }
+        InstrumentKind::Partials => {
+            let rest = &inst.params[2.min(inst.params.len())..];
+            if rest.is_empty() || rest.len() % 3 != 0 || rest.len() > 48 {
+                return Err(invalid(
+                    "partials takes freq t60 and 1..16 (ratio amp decay) triples".into(),
+                ));
+            }
+            let mut table = ModeTable {
+                ratios: vec![],
+                amps: vec![],
+                decays: vec![],
+            };
+            for (k, v) in rest.iter().enumerate() {
+                let NumberOrRef::Number(v) = v else {
+                    return Err(invalid(
+                        "partials ratios/amps/decays must be numbers".into(),
+                    ));
+                };
+                let (name, lo, hi) = match k % 3 {
+                    0 => ("ratio", 0.01, 64.0),
+                    1 => ("amp", -10.0, 10.0),
+                    _ => ("decay", 0.001, 100.0),
+                };
+                if !(v.is_finite() && *v >= lo && *v <= hi) {
+                    return Err(invalid(format!(
+                        "partials {name} {} must be in {lo}..={hi}, got {v}",
+                        k / 3 + 1
+                    )));
+                }
+                [&mut table.ratios, &mut table.amps, &mut table.decays][k % 3].push(*v);
+            }
+            let head = Instrument {
+                kind: inst.kind,
+                symbol: None,
+                params: inst.params[..2].to_vec(),
+            };
+            let p2 = params(
+                &head,
+                [("freq", 0.0, nyq, REQ), ("t60", 0.001, 60.0, REQ)],
+                r,
+            )?;
+            let p = Params::new(
+                [p2.value(0), p2.value(1), 0.0, 0.0, 0.0],
+                [p2.slot(0), p2.slot(1), None, None, None],
+                true,
+            );
+            Modes::new(&table, p, sr).to_boxed_nodedata(1)
+        }
+        InstrumentKind::Additive => {
+            let n = inst.params.len().saturating_sub(1);
+            if !(1..=ADDITIVE_PARTIALS).contains(&n) {
+                return Err(invalid("additive takes freq and 1..16 amplitudes".into()));
+            }
+            let mut specs = [("amp", -10.0, 10.0, 0.0); 17];
+            specs[0] = ("freq", -nyq, nyq, REQ);
+            let p = params(inst, specs, r)?;
+            Additive::new(n, p, sr).to_boxed_nodedata(1)
+        }
+        InstrumentKind::Dust | InstrumentKind::LfNoise => {
+            let dust = inst.kind == InstrumentKind::Dust;
+            if let Some(NumberOrRef::Ref(_)) = inst.params.get(1) {
+                return Err(invalid(format!(
+                    "{} seed must be a number",
+                    inst.kind.name()
+                )));
+            }
+            let top = if dust { nyq } else { sr as f32 * 0.25 };
+            let p = params(
+                inst,
+                [
+                    (if dust { "density" } else { "rate" }, 0.0, top, REQ),
+                    ("seed", 0.0, 1e9, f32::MIN),
+                ],
+                r,
+            )?;
+            // default seed: derived from the first argument so differently-set
+            // instances differ; give identical instances distinct explicit seeds
+            let seed = if p.value(1) == f32::MIN {
+                match &inst.params[0] {
+                    NumberOrRef::Number(v) => v.to_bits() as u64,
+                    NumberOrRef::Ref(name) => {
+                        name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+                            (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
+                        })
+                    }
+                }
+            } else {
+                p.value(1) as u64 ^ 0x5EED_0000_0000
+            };
+            if dust {
+                Dust::new(seed, p, sr).to_boxed_nodedata(1)
+            } else {
+                LfNoise::new(seed, p, sr).to_boxed_nodedata(1)
+            }
         }
     };
     Ok((data, refs))

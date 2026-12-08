@@ -53,23 +53,40 @@ impl<const N: usize> Node<N> for Chorus {
     }
 }
 
-pub const COMB_MAX_MS: f32 = 100.0;
+/// Longest comb/echo delay (ms).
+pub const COMB_MAX_MS: f32 = 2000.0;
+/// Default capacity (ms) for a signal-driven delay time without a declared maximum.
+pub const COMB_SIGNAL_MS: f32 = 100.0;
 
-/// Feedback comb y[n] = x[n] + fb * LP(y[n - ms]), fractional delay (linear interpolation),
-/// one-pole damping (0 = none .. 0.99) inside the loop; |fb| < 1.
+/// Feedback comb / echo y[n] = x[n] + fb * LP(y[n - ms]), fractional delay (linear
+/// interpolation), one-pole damping (0 = none .. 0.99) inside the loop; |fb| < 1.
+/// The delay line holds `max_ms` (the constant delay, or the declared maximum for a
+/// signal delay; 100 ms by default), allocated at construction.
 #[derive(Debug, Clone)]
 pub struct Comb {
     sr: f32,
+    max_ms: f32,
     line: DelayLine,
     lp: f32,
-    p: Params<3>,
+    p: Params<4>,
 }
 
 impl Comb {
-    pub fn new(p: Params<3>, sr: usize) -> Self {
+    pub fn new(p: Params<4>, sr: usize) -> Self {
+        let max_ms = if p.is_signal(0) {
+            if p.value(3) > 0.0 {
+                p.value(3)
+            } else {
+                COMB_SIGNAL_MS
+            }
+        } else {
+            p.value(0).max(p.value(3))
+        }
+        .clamp(0.0, COMB_MAX_MS);
         Self {
             sr: sr.max(1) as f32,
-            line: DelayLine::new((sr as f32 * COMB_MAX_MS * 0.001) as usize + 2),
+            max_ms,
+            line: DelayLine::new((sr as f32 * max_ms * 0.001) as usize + 2),
             lp: 0.0,
             p,
         }
@@ -81,7 +98,7 @@ impl<const N: usize> Node<N> for Comb {
         let f = self.p.frame(inputs);
         let ms = self.sr * 0.001;
         for i in 0..N {
-            let d = f.get(0, i, 10.0).clamp(0.0, COMB_MAX_MS) * ms;
+            let d = f.get(0, i, 10.0).clamp(0.0, self.max_ms) * ms;
             let fb = f.get(1, i, 0.0).clamp(-0.999, 0.999);
             let damp = f.get(2, i, 0.0).clamp(0.0, 0.99);
             let delayed = self.line.read(d);

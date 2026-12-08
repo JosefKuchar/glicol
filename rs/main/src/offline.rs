@@ -16,7 +16,12 @@ pub struct NoteEvent {
     pub velocity: f32,
 }
 
-/// An offline host for patches using `~pitch` (Hz), `~gate`, and `~velocity` (0..1).
+/// Reserved per-note controls provided by [`OfflineRenderer`]; patches reference them and
+/// must not define them.
+pub const RESERVED_CONTROLS: [&str; 4] = ["~pitch", "~gate", "~velocity", "~dur"];
+
+/// An offline host for patches using `~pitch` (Hz), `~gate` (0/1), `~velocity` (0..1) and
+/// `~dur` (the note's hold duration in seconds, constant per note).
 /// Each note gets fresh DSP state; overlaps, including repeated pitches, are independent.
 /// Effects belong to each voice. Shared track/master effects are a separate graph.
 pub struct OfflineRenderer<const N: usize> {
@@ -62,12 +67,12 @@ impl<const N: usize> OfflineRenderer<N> {
             return Err(invalid("render and release must fit within 600 seconds"));
         }
         let ast = glicol_parser::get_ast(patch)?;
-        if ["~pitch", "~gate", "~velocity"]
+        if RESERVED_CONTROLS
             .iter()
             .any(|name| ast.nodes.contains_key(name))
         {
             return Err(invalid(
-                "patch must reference, not define, the reserved ~pitch/~gate/~velocity controls",
+                "patch must reference, not define, the reserved ~pitch/~gate/~velocity/~dur controls",
             ));
         }
         for note in notes {
@@ -86,7 +91,7 @@ impl<const N: usize> OfflineRenderer<N> {
                 ));
             }
         }
-        let code = format!("{patch}\n~pitch: sig 0\n~gate: sig 0\n~velocity: sig 0\n");
+        let code = format!("{patch}\n~pitch: sig 0\n~gate: sig 0\n~velocity: sig 0\n~dur: sig 0\n");
         // Validate even an empty performance; never accept a broken patch as a silent item.
         let make_engine = || -> Result<Engine<N>, EngineError> {
             let mut engine = Engine::<N>::new();
@@ -121,6 +126,13 @@ impl<const N: usize> OfflineRenderer<N> {
                 (
                     "~velocity",
                     BoxedNodeSend::new(ConstSig::new(note.velocity)),
+                ),
+                (
+                    "~dur",
+                    // the quantised hold time, consistent with the gate
+                    BoxedNodeSend::new(ConstSig::new(
+                        (duration as f64 / self.sample_rate as f64) as f32,
+                    )),
                 ),
             ];
             for (name, node) in controls {

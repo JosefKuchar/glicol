@@ -97,7 +97,10 @@ mod tests {
                 let _nested = DenormalGuard::new();
             }
             #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-            assert_eq!(std::hint::black_box(tiny) * std::hint::black_box(scale), 0.0);
+            assert_eq!(
+                std::hint::black_box(tiny) * std::hint::black_box(scale),
+                0.0
+            );
         }
         assert!(std::hint::black_box(tiny) * std::hint::black_box(scale) != 0.0);
     }

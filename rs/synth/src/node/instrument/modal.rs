@@ -12,6 +12,8 @@ const CONTROL_PERIOD: usize = 4;
 pub struct ModeTable {
     pub ratios: Vec<f32>,
     pub amps: Vec<f32>,
+    /// Per-mode T60 multipliers (empty = all 1).
+    pub decays: Vec<f32>,
 }
 
 fn table(ratios: &[f32], amps: &[f32]) -> ModeTable {
@@ -19,6 +21,7 @@ fn table(ratios: &[f32], amps: &[f32]) -> ModeTable {
     ModeTable {
         ratios: ratios.to_vec(),
         amps: amps.to_vec(),
+        decays: vec![],
     }
 }
 
@@ -32,7 +35,11 @@ fn dense(seed: u64, n: usize, top: f32, tilt: f32) -> ModeTable {
         ratios.push(r);
         amps.push((0.35 + 0.65 * hash_unit(seed * 2000 + k as u64)) * r.powf(-tilt));
     }
-    ModeTable { ratios, amps }
+    ModeTable {
+        ratios,
+        amps,
+        decays: vec![],
+    }
 }
 
 impl ModeTable {
@@ -141,6 +148,7 @@ pub struct Modes {
     ratios: [f32; MAX_MODES],
     amps: [f32; MAX_MODES],
     jitter: [f32; MAX_MODES],
+    decay: [f32; MAX_MODES],
     re: [f32; MAX_MODES],
     im: [f32; MAX_MODES],
     pr: [f32; MAX_MODES],
@@ -160,7 +168,9 @@ impl Modes {
         let mut ratios = [1.0; MAX_MODES];
         let mut amps = [0.0; MAX_MODES];
         let mut jitter = [0.0; MAX_MODES];
+        let mut decay = [1.0; MAX_MODES];
         for k in 0..n {
+            decay[k] = table.decays.get(k).copied().unwrap_or(1.0);
             ratios[k] = table.ratios[k];
             amps[k] = table.amps[k];
             if k > 0 {
@@ -173,6 +183,7 @@ impl Modes {
             ratios,
             amps,
             jitter,
+            decay,
             re: [0.0; MAX_MODES],
             im: [0.0; MAX_MODES],
             pr: [0.0; MAX_MODES],
@@ -194,7 +205,7 @@ impl Modes {
             for k in 0..self.n {
                 let r = (self.ratios[k] * (1.0 + detune * self.jitter[k])).max(1e-3);
                 self.eff[k] = r;
-                let t = (t60 * r.powf(-damp)).clamp(1e-4, 100.0) as f64;
+                let t = (t60 * self.decay[k] * r.powf(-damp)).clamp(1e-4, 100.0) as f64;
                 self.radius[k] = super::t60_coef(t, self.sr as f64) as f32;
                 self.gain[k] = self.amps[k] * r.powf(bright);
             }

@@ -175,8 +175,15 @@ out: ~a >> mul 0.5";
     let head = block_cost(40);
     block_cost(16000 * 20 / 64); // everything decays for 20 s
     let tail = block_cost(500);
-    println!("head {:.1} ns/sample, tail {:.1} ns/sample", head * 1e9 / 64.0, tail * 1e9 / 64.0);
-    assert!(tail < head * 1.5, "denormal tails are slow: {tail:.3e} vs {head:.3e} s/block");
+    println!(
+        "head {:.1} ns/sample, tail {:.1} ns/sample",
+        head * 1e9 / 64.0,
+        tail * 1e9 / 64.0
+    );
+    assert!(
+        tail < head * 1.5,
+        "denormal tails are slow: {tail:.3e} vs {head:.3e} s/block"
+    );
 }
 
 #[test]
@@ -220,7 +227,11 @@ fn tail_cost_by_node() {
                 last += e;
             }
         }
-        println!("{c:60} head {:7.1} tail {:7.1} ns/sample", first * 1e9 / 16000.0, last * 1e9 / 16000.0);
+        println!(
+            "{c:60} head {:7.1} tail {:7.1} ns/sample",
+            first * 1e9 / 16000.0,
+            last * 1e9 / 16000.0
+        );
     }
 }
 
@@ -247,6 +258,29 @@ fn node_overhead() {
         ("30x svf const".into(), chain("svf \\lp 1000 0.7", 30)),
         ("30x envx".into(), chain("envx 0.01 0.1 0.5 0.1", 30)),
         ("30x drive hard".into(), chain("drive 1 \\hard", 30)),
+        ("30x math pow (noise)".into(), chain("math \\pow 0.5", 30)),
+        ("30x math pow (const)".into(), "~c: sig 220\nout: ~c >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5 >> math \\pow 0.5".into()),
+        ("30x additive 9".into(), {
+            let mut s = String::new();
+            for k in 0..30 { s.push_str(&format!("~s{k}: additive 110 1 0.5 0.3 0.2 0.1 0.1 0.1 0.1 0.1\n")); }
+            s.push_str("out: mix");
+            for k in 0..30 { s.push_str(&format!(" ~s{k}")); }
+            s
+        }),
+        ("30x dust".into(), {
+            let mut s = String::new();
+            for k in 0..30 { s.push_str(&format!("~s{k}: dust 100 {k}\n")); }
+            s.push_str("out: mix");
+            for k in 0..30 { s.push_str(&format!(" ~s{k}")); }
+            s
+        }),
+        ("30x lfnoise".into(), {
+            let mut s = String::new();
+            for k in 0..30 { s.push_str(&format!("~s{k}: lfnoise 5 {k}\n")); }
+            s.push_str("out: mix");
+            for k in 0..30 { s.push_str(&format!(" ~s{k}")); }
+            s
+        }),
         ("30x sin ref".into(), {
             let mut s = String::new();
             for k in 0..30 { s.push_str(&format!("~s{k}: sin 220\n")); }
@@ -288,11 +322,13 @@ fn node_overhead() {
             if name == "noise" {
                 base = ns;
             }
-            println!("  {name:20} {ns:7.1} ns/sample  per node {:5.1}", (ns - base) / 30.0);
+            println!(
+                "  {name:20} {ns:7.1} ns/sample  per node {:5.1}",
+                (ns - base) / 30.0
+            );
         }
     }
 }
-
 
 /// Writes raw renders of the reference patches to `$GLICOL_DUMP_DIR` (for A/B comparisons).
 #[test]
@@ -303,7 +339,9 @@ fn dump_renders() {
     };
     for (name, patch) in PATCHES {
         let r = OfflineRenderer::<64>::new(16000).unwrap();
-        let out = r.render_notes(patch, &notes(6, 0.6), 16000 * 4, 1.5).unwrap();
+        let out = r
+            .render_notes(patch, &notes(6, 0.6), 16000 * 4, 1.5)
+            .unwrap();
         let bytes: Vec<u8> = out.iter().flatten().flat_map(|x| x.to_le_bytes()).collect();
         std::fs::write(format!("{dir}/{name}.f32"), bytes).unwrap();
     }

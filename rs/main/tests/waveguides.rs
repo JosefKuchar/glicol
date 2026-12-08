@@ -260,12 +260,12 @@ fn parses_constants_and_refs() {
         "out: sig 0.5 >> bow 220 0.5 0.12 1 2", // too many
         "out: sig 0.5 >> bow 220 1.5 0.12",     // force range
         "out: sig 0.5 >> bow 220 0.5 0.9",
-        "out: sig 0.5 >> bow 220 0.5 0.02", // position range
-        "out: sig 0.5 >> bow 220 0.5 0.1 6", // body range
-        "out: sig 0.5 >> reed 220 0.5 0.1 1.5", // reed asymmetry range
+        "out: sig 0.5 >> bow 220 0.5 0.02",       // position range
+        "out: sig 0.5 >> bow 220 0.5 0.1 6",      // body range
+        "out: sig 0.5 >> reed 220 0.5 0.1 1.5",   // reed asymmetry range
         "out: sig 0.5 >> reed 220 0.5 0.1 0.5 1", // too many
-        "out: sig 0.5 >> bow 5 0.5 0.12",   // frequency too low
-        "out: sig 0.5 >> reed 4000 0.5",    // too high at 16 kHz
+        "out: sig 0.5 >> bow 5 0.5 0.12",         // frequency too low
+        "out: sig 0.5 >> reed 4000 0.5",          // too high at 16 kHz
         "out: sig 0.5 >> reed 220 -0.1",
         "out: sig 0.5 >> sax 220 0.5 0.6",
         "out: sig 0.5 >> flute 440 2",
@@ -448,8 +448,15 @@ fn spectra_have_instrument_character() {
         // pipe), the fundamental strongest so pitch trackers land on f0.
         for midi in [60.0, 67.0, 72.0, 79.0] {
             let s = analyse("flute", sr, midi);
-            let db: Vec<f32> = s.harm.iter().map(|v| 20.0 * (v / s.harm[0]).log10()).collect();
-            assert!(db[1] > -10.0 && db[1] < -1.0, "flute {sr} {midi}: h2 {db:?}");
+            let db: Vec<f32> = s
+                .harm
+                .iter()
+                .map(|v| 20.0 * (v / s.harm[0]).log10())
+                .collect();
+            assert!(
+                db[1] > -10.0 && db[1] < -1.0,
+                "flute {sr} {midi}: h2 {db:?}"
+            );
             assert!(db[2] < -3.0 && db[3] < -3.0, "flute {sr} {midi}: {db:?}");
             let up = power_db(&s.harm, &[2, 3, 4, 5]) - power_db(&s.harm, &[1]);
             assert!(up < 0.0, "flute {sr} {midi}: {up}");
@@ -640,7 +647,13 @@ fn harmonic_report() {
         ("brass", patch("brass")),
     ] {
         for midi in [60.0, 66.0, 72.0, 84.0] {
-            println!("{name} {midi}: {:?}", rel_harmonics_db(&p, midi).iter().map(|v| v.round()).collect::<Vec<_>>());
+            println!(
+                "{name} {midi}: {:?}",
+                rel_harmonics_db(&p, midi)
+                    .iter()
+                    .map(|v| v.round())
+                    .collect::<Vec<_>>()
+            );
         }
     }
 }
@@ -651,12 +664,19 @@ fn flute_jet_report() {
     let sr = 16000;
     for jet in [0.0, 0.5, 1.0] {
         for midi in [60.0, 72.0, 84.0, 93.0] {
-            let p = format!("~env: ~gate >> adsr 0.05 0.1 0.8 0.1\nout: ~env >> flute ~pitch {jet} 0.1");
+            let p = format!(
+                "~env: ~gate >> adsr 0.05 0.1 0.8 0.1\nout: ~env >> flute ~pitch {jet} 0.1"
+            );
             let x = render_note(&p, sr, midi, 1.6, 0.1);
             let seg = &x[(0.6 * sr as f64) as usize..(1.5 * sr as f64) as usize];
             let f0 = estimate_f0(seg, sr, 20.0, 4000.0).unwrap_or(0.0);
             let h = rel_harmonics_db(&p, midi);
-            println!("jet {jet} midi {midi}: {:+.1} c rms {:.3} h2..5 {:?}", cents(f0, midi_hz(midi)), rms(seg), h.iter().map(|v| v.round()).collect::<Vec<_>>());
+            println!(
+                "jet {jet} midi {midi}: {:+.1} c rms {:.3} h2..5 {:?}",
+                cents(f0, midi_hz(midi)),
+                rms(seg),
+                h.iter().map(|v| v.round()).collect::<Vec<_>>()
+            );
         }
     }
 }
@@ -666,11 +686,22 @@ fn flute_jet_report() {
 fn reed_asym_report() {
     for asym in [0.0, 0.5, 1.0] {
         for midi in [55.0, 67.0, 79.0, 86.0] {
-            let p = format!("~env: ~gate >> adsr 0.04 0.1 0.85 0.1\nout: ~env >> reed ~pitch 0.5 0.1 {asym}");
+            let p = format!(
+                "~env: ~gate >> adsr 0.04 0.1 0.85 0.1\nout: ~env >> reed ~pitch 0.5 0.1 {asym}"
+            );
             let x = render_note(&p, 16000, midi, 1.6, 0.1);
             let seg = &x[9600..24000];
             let f0 = estimate_f0(seg, 16000, 20.0, 4000.0).unwrap_or(0.0);
-            println!("asym {asym} midi {midi}: {:+.1}c rms {:.3} peak {:.2} {:?}", cents(f0, midi_hz(midi)), rms(seg), seg.iter().fold(0f32, |m, v| m.max(v.abs())), rel_harmonics_db(&p, midi).iter().map(|v| v.round()).collect::<Vec<_>>());
+            println!(
+                "asym {asym} midi {midi}: {:+.1}c rms {:.3} peak {:.2} {:?}",
+                cents(f0, midi_hz(midi)),
+                rms(seg),
+                seg.iter().fold(0f32, |m, v| m.max(v.abs())),
+                rel_harmonics_db(&p, midi)
+                    .iter()
+                    .map(|v| v.round())
+                    .collect::<Vec<_>>()
+            );
         }
     }
 }
@@ -679,12 +710,17 @@ fn reed_asym_report() {
 /// pitch; 0 (the default) keeps the symmetric, odd-harmonic clarinet.
 #[test]
 fn reed_asymmetry_adds_even_harmonics() {
-    let p = |asym: &str| format!("~env: ~gate >> adsr 0.04 0.1 0.85 0.1\nout: ~env >> reed ~pitch 0.5 0.1{asym}");
+    let p = |asym: &str| {
+        format!("~env: ~gate >> adsr 0.04 0.1 0.85 0.1\nout: ~env >> reed ~pitch 0.5 0.1{asym}")
+    };
     for midi in [79.0, 86.0] {
         let sym = rel_harmonics_db(&p(""), midi)[0];
         let zero = rel_harmonics_db(&p(" 0"), midi)[0];
         let asym = rel_harmonics_db(&p(" 1"), midi)[0];
-        assert!(sym < -30.0 && (sym - zero).abs() < 1e-3, "{midi}: {sym} {zero}");
+        assert!(
+            sym < -30.0 && (sym - zero).abs() < 1e-3,
+            "{midi}: {sym} {zero}"
+        );
         assert!(asym > -10.0 && asym < 0.0, "{midi}: h2 {asym}");
         let x = render_note(&p(" 1"), 16000, midi, 1.2, 0.3);
         let f0 = estimate_f0(&x[8000..18000], 16000, 50.0, 3000.0).unwrap();
@@ -696,13 +732,37 @@ fn reed_asymmetry_adds_even_harmonics() {
 /// A signal body scale behaves like the same constant and may be modulated.
 #[test]
 fn bow_body_accepts_signals() {
-    let fixed = render_note("~env: ~gate >> adsr 0.06 0.1 0.9 0.15\nout: ~env >> bow ~pitch 0.6 0.1 2.3", 16000, 48.0, 1.0, 0.3);
-    let sig = render_note("~b: sig 2.3\n~env: ~gate >> adsr 0.06 0.1 0.9 0.15\nout: ~env >> bow ~pitch 0.6 0.1 ~b", 16000, 48.0, 1.0, 0.3);
+    let fixed = render_note(
+        "~env: ~gate >> adsr 0.06 0.1 0.9 0.15\nout: ~env >> bow ~pitch 0.6 0.1 2.3",
+        16000,
+        48.0,
+        1.0,
+        0.3,
+    );
+    let sig = render_note(
+        "~b: sig 2.3\n~env: ~gate >> adsr 0.06 0.1 0.9 0.15\nout: ~env >> bow ~pitch 0.6 0.1 ~b",
+        16000,
+        48.0,
+        1.0,
+        0.3,
+    );
     assert_eq!(fixed, sig);
     let swept = render_note("~b: sin 2 >> mul 1.5 >> add 2\n~env: ~gate >> adsr 0.06 0.1 0.9 0.15\nout: ~env >> bow ~pitch 0.6 0.1 ~b", 16000, 48.0, 1.0, 0.3);
     assert!(swept.iter().all(|v| v.is_finite()) && rms(&swept[4000..14000]) > 0.02);
-    let off = render_note("~b: sig 0\n~env: ~gate >> adsr 0.06 0.1 0.9 0.15\nout: ~env >> bow ~pitch 0.6 0.1 ~b", 16000, 48.0, 1.0, 0.3);
-    let raw = render_note("~env: ~gate >> adsr 0.06 0.1 0.9 0.15\nout: ~env >> bow ~pitch 0.6 0.1 0", 16000, 48.0, 1.0, 0.3);
+    let off = render_note(
+        "~b: sig 0\n~env: ~gate >> adsr 0.06 0.1 0.9 0.15\nout: ~env >> bow ~pitch 0.6 0.1 ~b",
+        16000,
+        48.0,
+        1.0,
+        0.3,
+    );
+    let raw = render_note(
+        "~env: ~gate >> adsr 0.06 0.1 0.9 0.15\nout: ~env >> bow ~pitch 0.6 0.1 0",
+        16000,
+        48.0,
+        1.0,
+        0.3,
+    );
     assert_eq!(off, raw);
 }
 
@@ -714,7 +774,10 @@ fn outputs_have_no_dc() {
             let x = render_note(&patch(kind), 16000, midi, 1.0, 0.5);
             let steady = &x[4000..14000];
             let mean = steady.iter().sum::<f32>() / steady.len() as f32;
-            assert!(mean.abs() < 0.01 * rms(steady), "{kind} {midi}: mean {mean}");
+            assert!(
+                mean.abs() < 0.01 * rms(steady),
+                "{kind} {midi}: mean {mean}"
+            );
         }
     }
 }
@@ -726,7 +789,9 @@ fn bow_regime_map() {
     let forces = [0.1, 0.15, 0.2, 0.3, 0.5, 0.7, 0.9];
     for midi in [43.0, 55.0, 67.0, 79.0] {
         println!("midi {midi}  force: {forces:?}");
-        for pos in [0.06, 0.08, 0.1, 0.12, 0.15, 0.18, 0.2, 0.22, 0.25, 0.3, 0.4, 0.5] {
+        for pos in [
+            0.06, 0.08, 0.1, 0.12, 0.15, 0.18, 0.2, 0.22, 0.25, 0.3, 0.4, 0.5,
+        ] {
             let mut row = String::new();
             for force in forces {
                 let p = format!("~env: ~gate >> adsr 0.06 0.1 0.9 0.15\nout: ~env >> bow ~pitch {force} {pos} 0");

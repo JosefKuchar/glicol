@@ -1230,6 +1230,11 @@ pub enum InstrumentKind {
     Room,
     Metal,
     Pm,
+    Math,
+    Partials,
+    Additive,
+    Dust,
+    LfNoise,
 }
 
 impl InstrumentKind {
@@ -1252,11 +1257,25 @@ impl InstrumentKind {
             Self::Room => "room",
             Self::Metal => "metal",
             Self::Pm => "pm",
+            Self::Math => "math",
+            Self::Partials => "partials",
+            Self::Additive => "additive",
+            Self::Dust => "dust",
+            Self::LfNoise => "lfnoise",
         }
     }
     /// Sources start a chain; every other primitive processes the preceding signal.
     pub fn is_source(self) -> bool {
-        matches!(self, Self::Unison | Self::Glottal | Self::Metal | Self::Pm)
+        matches!(
+            self,
+            Self::Unison
+                | Self::Glottal
+                | Self::Metal
+                | Self::Pm
+                | Self::Additive
+                | Self::Dust
+                | Self::LfNoise
+        )
     }
 }
 
@@ -1306,6 +1325,11 @@ impl<'a> Node<'a> for Instrument<'a> {
             Rule::room => { InstrumentKind::Room },
             Rule::metal => { InstrumentKind::Metal },
             Rule::pm => { InstrumentKind::Pm },
+            Rule::math => { InstrumentKind::Math },
+            Rule::partials => { InstrumentKind::Partials },
+            Rule::additive => { InstrumentKind::Additive },
+            Rule::dust => { InstrumentKind::Dust },
+            Rule::lfnoise => { InstrumentKind::LfNoise },
         );
         let mut symbol = None;
         let mut params = vec![];

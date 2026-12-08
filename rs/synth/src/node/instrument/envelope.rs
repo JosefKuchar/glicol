@@ -2,10 +2,13 @@ use super::{spread, Params};
 use crate::{Buffer, Input, Message, Node};
 use hashbrown::HashMap;
 
-/// Rising-edge detector: emits the input value for one sample when it crosses from <= 0 to > 0.
+/// Edge detector. Rising (default): emits the input value for one sample when it crosses
+/// from <= 0 to > 0. Falling (`trig \fall`): emits the previous (positive) input value for
+/// one sample when it falls from > 0 to <= 0, i.e. a note-off impulse from `~gate`.
 #[derive(Debug, Clone)]
 pub struct Trig {
     prev: f32,
+    fall: bool,
     p: Params<0>,
 }
 impl Default for Trig {
@@ -17,7 +20,14 @@ impl Trig {
     pub fn new() -> Self {
         Self {
             prev: 0.0,
+            fall: false,
             p: Params::constants([], true),
+        }
+    }
+    pub fn falling() -> Self {
+        Self {
+            fall: true,
+            ..Self::new()
         }
     }
 }
@@ -26,7 +36,17 @@ impl<const N: usize> Node<N> for Trig {
         let f = self.p.frame(inputs);
         for i in 0..N {
             let x = f.input(i);
-            out[0][i] = if self.prev <= 0.0 && x > 0.0 { x } else { 0.0 };
+            out[0][i] = if self.fall {
+                if self.prev > 0.0 && x <= 0.0 {
+                    self.prev
+                } else {
+                    0.0
+                }
+            } else if self.prev <= 0.0 && x > 0.0 {
+                x
+            } else {
+                0.0
+            };
             self.prev = x;
         }
         spread(out);

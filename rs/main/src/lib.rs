@@ -1,6 +1,6 @@
 pub mod offline;
 use glicol_synth::oscillator::WavetableBank;
-pub use offline::{NoteEvent, OfflineRenderer};
+pub use offline::{NoteEvent, OfflineRenderer, RESERVED_CONTROLS};
 use std::sync::{Arc, OnceLock};
 // todo: When error, the error info still updates some nodes..
 

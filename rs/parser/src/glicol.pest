@@ -129,8 +129,9 @@ iparam = _{ number | reference }
 iarg = _{ WHITESPACE+ ~ iparam }
 isym = _{ WHITESPACE+ ~ symbol }
 instrument = ${ trig | envx | svf | ladder | modes | string | unison | glottal | formant |
-    drive | crush | chorus | comb | rotary | room | metal | pm }
-trig = ${ "trig" ~ !(ASCII_ALPHANUMERIC | "_") }
+    drive | crush | chorus | comb | rotary | room | metal | pm | math | partials | additive |
+    dust | lfnoise }
+trig = ${ "trig" ~ !(ASCII_ALPHANUMERIC | "_") ~ isym? }
 envx = ${ "envx" ~ iarg ~ iarg ~ iarg ~ iarg }
 svf = ${ "svf" ~ isym ~ iarg ~ iarg }
 ladder = ${ "ladder" ~ iarg ~ iarg ~ iarg }
@@ -142,11 +143,16 @@ formant = ${ "formant" ~ iarg ~ iarg ~ iarg? }
 drive = ${ "drive" ~ iarg ~ isym? }
 crush = ${ "crush" ~ iarg ~ iarg }
 chorus = ${ "chorus" ~ iarg ~ iarg ~ iarg }
-comb = ${ "comb" ~ iarg ~ iarg ~ iarg }
+comb = ${ "comb" ~ iarg ~ iarg ~ iarg ~ iarg? }
 rotary = ${ "rotary" ~ iarg ~ iarg }
 room = ${ "room" ~ iarg ~ iarg ~ iarg ~ iarg }
 metal = ${ "metal" ~ iarg }
 pm = ${ "pm" ~ iarg ~ iarg ~ iarg ~ iarg? }
+math = ${ "math" ~ isym ~ iarg? ~ iarg? }
+partials = ${ "partials" ~ iarg ~ iarg ~ iarg+ }
+additive = ${ "additive" ~ iarg ~ iarg+ }
+dust = ${ "dust" ~ iarg ~ iarg? }
+lfnoise = ${ "lfnoise" ~ iarg ~ iarg? }
 // Physical-model (waveguide) nodes. The chain input is the excitation
 // (bow velocity / breath / mouth pressure); params are numbers or references.
 waveguide = _{ bow | reed | sax | flute | brass }

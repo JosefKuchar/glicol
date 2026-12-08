@@ -9,6 +9,7 @@ use hashbrown::HashMap;
 
 mod dynamics;
 mod envelope;
+mod extra;
 mod filters;
 mod modal;
 mod oscillators;
@@ -17,6 +18,7 @@ mod string;
 
 pub use dynamics::{Crush, Drive, DriveMode};
 pub use envelope::{Envx, Trig};
+pub use extra::{Additive, Dust, LfNoise, Math, MathOp, ADDITIVE_PARTIALS, MATH_LIMIT};
 pub use filters::{Formant, Ladder, Svf, SvfMode};
 pub use modal::{ModeTable, Modes, MAX_MODES};
 pub use oscillators::{Glottal, Metal, Pm, Unison, UnisonWave};
@@ -47,6 +49,9 @@ impl<const K: usize> Params<K> {
     }
     pub fn value(&self, k: usize) -> f32 {
         self.values[k]
+    }
+    pub fn slot(&self, k: usize) -> Option<usize> {
+        self.slots[k]
     }
     pub fn is_signal(&self, k: usize) -> bool {
         self.slots[k].is_some()
@@ -112,6 +117,18 @@ impl<const K: usize> Frame<'_, K> {
     pub fn block_const(&self, k: usize) -> Option<f32> {
         match self.refs[k] {
             None => Some(self.values[k]),
+            Some(b) => {
+                let v = b[0];
+                let same = b.iter().fold(true, |a, x| a & (x.to_bits() == v.to_bits()));
+                (same && v.is_finite()).then_some(v)
+            }
+        }
+    }
+    /// `Some(x)` when the chain input holds one finite value for the whole block.
+    #[inline]
+    pub fn input_const(&self) -> Option<f32> {
+        match self.main {
+            None => Some(0.0),
             Some(b) => {
                 let v = b[0];
                 let same = b.iter().fold(true, |a, x| a & (x.to_bits() == v.to_bits()));

@@ -213,8 +213,7 @@ impl<const N: usize> Node<N> for Ladder {
         let fc_at = |i: usize| f.get(0, i, 1000.0).clamp(5.0, nyq);
         let k_at = |i: usize| 4.0 * f.get(1, i, 0.0).clamp(0.0, 1.5);
         let drive_at = |i: usize| f.get(2, i, 1.0).clamp(0.0, 100.0);
-        if f.block_const(0).is_some() && f.block_const(1).is_some() && f.block_const(2).is_some()
-        {
+        if f.block_const(0).is_some() && f.block_const(1).is_some() && f.block_const(2).is_some() {
             self.coefs(fc_at(0));
             let (k, drive) = (k_at(0), drive_at(0));
             for i in 0..N {
