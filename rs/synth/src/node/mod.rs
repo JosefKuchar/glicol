@@ -32,6 +32,8 @@ pub mod compound;
 // pub use compound::*;
 
 pub mod synth;
+// Self-oscillating physical models (bowed string, reeds, flute, brass).
+pub mod waveguide;
 // pub use synth::*;
 
 #[cfg(feature = "use-samples")]
