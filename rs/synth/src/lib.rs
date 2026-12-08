@@ -36,6 +36,7 @@ mod node;
 pub use node::{
     compound, delay, effect, envelope, filter, operator, oscillator, sequencer, signal, synth,
 };
+pub use node::waveguide;
 pub use node::{Input, Node};
 // Instrument primitives (instrument-primitives branch)
 pub use node::instrument;

@@ -3,7 +3,7 @@ comment = _{ "//" ~ (!NEWLINE ~ ANY)* ~ NEWLINE* ~ !NEWLINE}
 line = ${ reference ~ WHITESPACE* ~ ":" ~ WHITESPACE* ~ chain}
 chain = ${ node ~ (WHITESPACE* ~ "\n"? ~ WHITESPACE* ~ ((">>" ~ WHITESPACE* ~ node) | comment) )*  }
 
-node = ${ (instrument|wavetable|pulse|gate|reverb|arrange|psampler|mix|seq|choose|mul|add|sin|saw|squ|tri|pan|speed|noise|onepole|
+node = ${ (instrument|waveguide|wavetable|pulse|gate|reverb|arrange|psampler|mix|seq|choose|mul|add|sin|saw|squ|tri|pan|speed|noise|onepole|
 sp|constsig|lpf|rhpf|onepole|imp|delayn|delayms|envperc|apfmsgain|plate|sendpass|
 get|bd|sn|hh|expr|eval|points|meta|sawsynth|squsynth|trisynth|balance|adc|pattern_synth|msgsynth|adsr) }
 
@@ -147,3 +147,12 @@ rotary = ${ "rotary" ~ iarg ~ iarg }
 room = ${ "room" ~ iarg ~ iarg ~ iarg ~ iarg }
 metal = ${ "metal" ~ iarg }
 pm = ${ "pm" ~ iarg ~ iarg ~ iarg ~ iarg? }
+// Physical-model (waveguide) nodes. The chain input is the excitation
+// (bow velocity / breath / mouth pressure); params are numbers or references.
+waveguide = _{ bow | reed | sax | flute | brass }
+wgparam = _{ !node_name ~ (number | reference) }
+bow = ${"bow" ~ (WHITESPACE+ ~ wgparam){3} ~ (WHITESPACE+ ~ wgparam)?}
+reed = ${"reed" ~ (WHITESPACE+ ~ wgparam){2} ~ (WHITESPACE+ ~ wgparam)?}
+sax = ${"sax" ~ (WHITESPACE+ ~ wgparam){2} ~ (WHITESPACE+ ~ wgparam){0, 2}}
+flute = ${"flute" ~ (WHITESPACE+ ~ wgparam){2} ~ (WHITESPACE+ ~ wgparam)?}
+brass = ${"brass" ~ (WHITESPACE+ ~ wgparam){2}}

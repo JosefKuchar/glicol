@@ -16,6 +16,8 @@ use glicol_synth::{
     signal::Gate,
 };
 use std::sync::Arc;
+// Physical models (waveguides).
+use glicol_synth::waveguide::{self, Bow, Brass, Flute, Reed, Sax};
 
 use glicol_parser::{
     nodes::{self, Component, UsizeOrRef},
@@ -48,6 +50,7 @@ pub fn makenode<const N: usize>(
     validate_component(component, sr, bpm)?;
     let (nodedata, reflist) = match component {
         Component::Instrument(inst) => crate::instrument::make::<N>(inst, sr)?,
+        Component::Waveguide(wg) => make_waveguide(wg, sr, seed)?,
         Component::Gate(nodes::Gate { onset, duration }) => (
             Gate::new(
                 (*onset as f64 * sr as f64).round() as usize,
@@ -524,6 +527,128 @@ where
     }
 }
 
+/// Default values for optional waveguide parameters, after the required ones.
+fn waveguide_param(
+    wg: &nodes::Waveguide<'_>,
+    k: usize,
+    default: f32,
+    refs: &mut Vec<String>,
+) -> (f32, Option<usize>) {
+    match wg.params.get(k) {
+        Some(p) => control_param(p, refs),
+        None => (default, None),
+    }
+}
+
+fn make_waveguide<const N: usize>(
+    wg: &nodes::Waveguide<'_>,
+    sr: usize,
+    seed: usize,
+) -> Result<(GlicolNodeData<N>, Vec<String>), EngineError> {
+    use nodes::WaveguideKind as K;
+    let seed = seed as u32;
+    let mut refs = vec![];
+    let mut p = |k: usize, default: f32| waveguide_param(wg, k, default, &mut refs);
+    let node = match wg.kind {
+        K::Bow => {
+            let body = match wg.params.get(3) {
+                Some(nodes::NumberOrRef::Number(v)) => *v,
+                Some(nodes::NumberOrRef::Ref(_)) => {
+                    return Err(EngineError::InvalidParameter(
+                        "bow body scale must be a number".into(),
+                    ))
+                }
+                None => 1.0,
+            };
+            let ((f, fs), (force, force_s), (pos, pos_s)) = (p(0, 0.), p(1, 0.), p(2, 0.));
+            Bow::new(f, force, pos, body, sr, seed)
+                .controls([fs, force_s, pos_s])
+                .to_boxed_nodedata(1)
+        }
+        K::Reed => {
+            let ((f, fs), (stiff, ss), (noise, ns)) = (p(0, 0.), p(1, 0.), p(2, 0.1));
+            Reed::new(f, stiff, noise, sr, seed)
+                .controls([fs, ss, ns])
+                .to_boxed_nodedata(1)
+        }
+        K::Sax => {
+            let ((f, fs), (stiff, ss), (ap, aps), (noise, ns)) =
+                (p(0, 0.), p(1, 0.), p(2, 0.12), p(3, 0.1));
+            Sax::new(f, stiff, ap, noise, sr, seed)
+                .controls([fs, ss, aps, ns])
+                .to_boxed_nodedata(1)
+        }
+        K::Flute => {
+            let ((f, fs), (jet, js), (noise, ns)) = (p(0, 0.), p(1, 0.), p(2, 0.15));
+            Flute::new(f, jet, noise, sr, seed)
+                .controls([fs, js, ns])
+                .to_boxed_nodedata(1)
+        }
+        K::Brass => {
+            let ((f, fs), (lip, ls)) = (p(0, 0.), p(1, 0.));
+            Brass::new(f, lip, sr, seed)
+                .controls([fs, ls])
+                .to_boxed_nodedata(1)
+        }
+    };
+    Ok((node, refs))
+}
+
+fn validate_waveguide(
+    wg: &nodes::Waveguide<'_>,
+    sr: usize,
+    check: impl Fn(f32, f32, f32, &str) -> Result<(), EngineError>,
+) -> Result<(), EngineError> {
+    use nodes::WaveguideKind as K;
+    let (name, ranges): (&str, &[(f32, f32, &str)]) = match wg.kind {
+        K::Bow => (
+            "bow",
+            &[
+                (0., 1., "bow force"),
+                (0.05, 0.5, "bow position"),
+                (0., 5., "bow body scale"),
+            ],
+        ),
+        K::Reed => (
+            "reed",
+            &[(0., 1., "reed stiffness"), (0., 1., "reed noise")],
+        ),
+        K::Sax => (
+            "sax",
+            &[
+                (0., 1., "sax stiffness"),
+                (0.08, 0.4, "sax aperture"),
+                (0., 1., "sax noise"),
+            ],
+        ),
+        K::Flute => ("flute", &[(0., 1., "flute jet"), (0., 1., "flute noise")]),
+        K::Brass => ("brass", &[(0., 1., "brass lip")]),
+    };
+    if wg.params.is_empty() || wg.params.len() > ranges.len() + 1 {
+        return Err(EngineError::InvalidParameter(format!(
+            "{name} takes 2..={} parameters",
+            ranges.len() + 1
+        )));
+    }
+    let max_f = sr as f32 * waveguide::MAX_FREQ_RATIO;
+    for (k, p) in wg.params.iter().enumerate() {
+        if let nodes::NumberOrRef::Number(v) = p {
+            if k == 0 {
+                check(
+                    *v,
+                    waveguide::MIN_FREQ,
+                    max_f,
+                    &format!("{name} frequency (Hz)"),
+                )?;
+            } else {
+                let (lo, hi, label) = ranges[k - 1];
+                check(*v, lo, hi, label)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn control_param(param: &nodes::NumberOrRef<&str>, refs: &mut Vec<String>) -> (f32, Option<usize>) {
     match param {
         nodes::NumberOrRef::Number(v) => (*v, None),
@@ -550,6 +675,7 @@ fn validate_component(c: &Component<'_>, sr: usize, bpm: f32) -> Result<(), Engi
         _ => Ok(()),
     };
     match c {
+        Component::Waveguide(wg) => validate_waveguide(wg, sr, check)?,
         Component::Gate(nodes::Gate { onset, duration }) => {
             check(*onset, 0., 86400., "gate onset")?;
             check(*duration, 0., 86400., "gate duration")?;
